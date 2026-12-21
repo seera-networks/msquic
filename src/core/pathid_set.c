@@ -395,6 +395,23 @@ QuicPathIDSetTryFreePathID(
     QuicSendUpdateAckState(&Connection->Send);
 
     QuicLossDetectionReset(&PathID->LossDetection);
+
+    //
+    // QuicLossDetectionReset cancels QUIC_CONN_TIMER_LOSS_DETECTION, which is
+    // the whole connection's and not this path ID's, so it has to be put back
+    // for the path IDs that are left. Without this, freeing one path ID -- a
+    // close timer expiring is enough -- stops loss detection for every other
+    // one until the next send or acknowledgement happens to arm it again, and
+    // a path ID waiting on a probe that will never be answered has neither.
+    // That is the stall this timer's per-path-ID cancelling used to cause, in
+    // the one place that still cancels it directly.
+    //
+    // This path ID is out of the set by now, so what gets armed is the earliest
+    // deadline among the survivors, and it runs before the release below, which
+    // may well be the reference that frees it.
+    //
+    QuicLossDetectionUpdateTimer(&PathID->LossDetection, FALSE);
+
     QuicPathIDRelease(PathID, QUIC_PATHID_REF_PATHID_SET);
 
     if (PathIDSet->CurrentPathIDCount < PathIDSet->MaxCurrentPathIDCount) {

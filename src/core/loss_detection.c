@@ -309,6 +309,7 @@ QuicLossDetectionComputeTimerDelay(
 
     if (OwnPath != NULL &&
         OwnPath->LocalClose &&
+        QuicConnHasOtherUsablePath(Connection, OwnPath) &&
         OldestPacket != NULL &&
         CxPlatTimeDiff64(OldestPacket->SentTime, TimeNow) >=
             MS_TO_US((uint64_t)Connection->Settings.DisconnectTimeoutMs)) {
@@ -322,9 +323,13 @@ QuicLossDetectionComputeTimerDelay(
         // function answered for the whole connection that could not happen,
         // because a path ID in this state no longer armed the timer at all.
         //
-        // Asked of the path ID's own path, not of the stand-in: a path ID with
-        // no path of its own is the case that branch closes the connection for,
-        // after which nothing arms the timer anyway.
+        // The usable path test is the same one that branch makes, and it is
+        // what makes "nothing left to do" true: with no other path to carry the
+        // connection the branch does not shrug at an abandoned path, it closes
+        // the connection with QUIC_STATUS_CONNECTION_TIMEOUT, so the timer has
+        // to keep running for it. Asked of the path ID's own path, not of the
+        // stand-in: a path ID with no path of its own is the other case that
+        // branch closes the connection for.
         //
         return FALSE;
     }
@@ -2321,6 +2326,31 @@ QuicLossDetectionProcessTimerOperation(
     }
 
     uint64_t TimeNow = CxPlatTimeUs64();
+
+    //
+    // The connection's timer carries the earliest deadline of any path ID and
+    // its expiry runs every path ID's loss detection
+    // (QuicPathIDSetProcessLossDetectionTimerOperation), so a fire is often
+    // another path ID's. Acting on it here would start a probe round this path
+    // ID is not due for: a 10ms path's RACK timer would drag a 500ms path's PTO
+    // forward over and over, each round raising its ProbeCount and so the
+    // 1 << ProbeCount backoff it is measured against. A path ID that is not due
+    // only arms the timer again.
+    //
+    // Arming it again is the point: by the time this returns the fire has been
+    // offered to every path ID, so if none of them was due -- the deadline can
+    // move out between arming and firing, an RTT sample is enough -- nothing
+    // else would put the timer back. The delay computed here is in the future,
+    // so each re-arm is later than the last and this cannot spin.
+    //
+    uint64_t Delay;
+    QUIC_LOSS_TIMER_TYPE TimeoutType;
+    if (QuicLossDetectionComputeTimerDelay(
+            LossDetection, TimeNow, &Delay, &TimeoutType) &&
+        Delay != 0) {
+        QuicLossDetectionUpdateTimer(LossDetection, FALSE);
+        return;
+    }
 
     if (OldestPacket != NULL &&
         CxPlatTimeDiff64(OldestPacket->SentTime, TimeNow) >=
