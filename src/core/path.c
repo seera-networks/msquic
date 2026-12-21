@@ -293,6 +293,31 @@ QuicPathRemove(
         Connection,
         Path->ID);
 
+    //
+    // The addresses a path brings to the connection are traced as they arrive
+    // -- QuicConnOpenNewPath for a path this side opens, QuicConnStart and the
+    // first received packet for the initial one -- so trace them leaving too,
+    // or a trace shows every address the connection ever used and no sign of
+    // which ones it still has.
+    //
+    // Taken here rather than next to the array shift below for two reasons:
+    // the fallback promotion further down swaps this path's contents into
+    // another slot, after which Path no longer names it; and the last-path
+    // case returns early, keeping the slot valid for in-flight operations
+    // while the connection closes. Both still take the addresses away.
+    //
+    QuicTraceEvent(
+        ConnLocalAddrRemoved,
+        "[conn][%p] Removed Local IP: %!ADDR!",
+        Connection,
+        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+
+    QuicTraceEvent(
+        ConnRemoteAddrRemoved,
+        "[conn][%p] Removed Remote IP: %!ADDR!",
+        Connection,
+        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+
     if (PathSet->Count == 1) {
         //
         // Last remaining path. Silently close per RFC 9000 sections 8.2.4 +

@@ -11419,6 +11419,30 @@ QuicConnRemovePath(
 
                 if (Connection->Paths.Count == 1) {
                     if (QuicConnIsClient(Connection) && !Connection->State.Started) {
+                        //
+                        // The slot stays: a client that has not started keeps
+                        // Paths[0] and only forgets the addresses set on it. So
+                        // QuicPathRemove never runs, and the removal traces it
+                        // would have emitted are taken here instead. Each is
+                        // conditioned on that address having been set, so
+                        // nothing claims to remove an address the connection
+                        // never held: Route keeps a zeroed QUIC_ADDR until one
+                        // is.
+                        //
+                        if (Connection->State.LocalAddressSet) {
+                            QuicTraceEvent(
+                                ConnLocalAddrRemoved,
+                                "[conn][%p] Removed Local IP: %!ADDR!",
+                                Connection,
+                                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+                        }
+                        if (Connection->State.RemoteAddressSet) {
+                            QuicTraceEvent(
+                                ConnRemoteAddrRemoved,
+                                "[conn][%p] Removed Remote IP: %!ADDR!",
+                                Connection,
+                                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+                        }
                         Connection->State.LocalAddressSet = FALSE;
                         Connection->State.RemoteAddressSet = FALSE;
                     } else {
