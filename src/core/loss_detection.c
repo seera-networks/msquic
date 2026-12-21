@@ -250,6 +250,149 @@ typedef enum QUIC_LOSS_TIMER_TYPE {
     LOSS_TIMER_PROBE
 } QUIC_LOSS_TIMER_TYPE;
 
+//
+// Works out when this path ID's loss detection next has to run, as a delay from
+// TimeNow in microseconds. Returns FALSE when it does not have to run at all.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+static
+BOOLEAN
+QuicLossDetectionComputeTimerDelay(
+    _In_ QUIC_LOSS_DETECTION* LossDetection,
+    _In_ uint64_t TimeNow,
+    _Out_ uint64_t* Delay,
+    _Out_ QUIC_LOSS_TIMER_TYPE* TimeoutType
+    )
+{
+    QUIC_PATHID* PathID = QuicLossDetectionGetPathID(LossDetection);
+    QUIC_CONNECTION* Connection = PathID->Connection;
+
+    *Delay = 0;
+    *TimeoutType = LOSS_TIMER_INITIAL;
+
+    const QUIC_SENT_PACKET_METADATA* OldestPacket = // Oldest retransmittable packet.
+        QuicLossDetectionOldestOutstandingPacket(LossDetection);
+
+    if (OldestPacket == NULL &&
+        (QuicConnIsServer(Connection) ||
+         Connection->Crypto.TlsState.WriteKey == QUIC_PACKET_KEY_1_RTT)) {
+        //
+        // Only run the timer when there are outstanding packets, unless this
+        // is a client without 1-RTT keys, in which case the server might be
+        // doing amplification protection, which means more data might need to
+        // be sent to unblock it.
+        //
+        return FALSE;
+    }
+
+    //
+    // The path ID's own path, which is what upstream's "TODO - Is this right?"
+    // asked about where this used to read QuicPathGetActive: each path ID has
+    // its own path with its own RTT, its own probe count and its own send
+    // allowance, and timing one path ID's probe off another path's RTT measures
+    // the wrong network. A path ID with no path of its own -- QuicPathRemove
+    // detaches the path and leaves the path ID in the set while its packets are
+    // still outstanding -- has no RTT of its own to go by, so the active path
+    // stands in, as it did for every path ID before.
+    //
+    const QUIC_PATH* OwnPath = QuicConnGetPathForPathID(Connection, PathID);
+    const QUIC_PATH* Path =
+        OwnPath != NULL ? OwnPath : QuicPathGetActive(&Connection->Paths);
+
+    if (!Path->IsPeerValidated && Path->Allowance < QuicPathGetMinSendAllowance(Path)) {
+        //
+        // Sending is restricted for amplification protection.
+        // Don't run the timer, because nothing can be sent when it fires.
+        //
+        return FALSE;
+    }
+
+    if (OwnPath != NULL &&
+        OwnPath->LocalClose &&
+        OldestPacket != NULL &&
+        CxPlatTimeDiff64(OldestPacket->SentTime, TimeNow) >=
+            MS_TO_US((uint64_t)Connection->Settings.DisconnectTimeoutMs)) {
+        //
+        // The dead path decision for this path ID has already been taken and
+        // the path abandoned. Its packets stay outstanding until the path ID
+        // closes, and their deadline stays in the past, so answering with a
+        // delay here would hold the connection's timer at zero: every tick
+        // would fire, find QuicLossDetectionProcessTimerOperation's dead path
+        // branch with nothing left to do, and arm again at zero. Before this
+        // function answered for the whole connection that could not happen,
+        // because a path ID in this state no longer armed the timer at all.
+        //
+        // Asked of the path ID's own path, not of the stand-in: a path ID with
+        // no path of its own is the case that branch closes the connection for,
+        // after which nothing arms the timer anyway.
+        //
+        return FALSE;
+    }
+
+    CXPLAT_DBG_ASSERT(Path->SmoothedRtt != 0);
+
+    uint64_t TimeFires;
+    if (OldestPacket != NULL &&
+        OldestPacket->PacketNumber < LossDetection->LargestAck &&
+        QuicKeyTypeToEncryptLevel(OldestPacket->Flags.KeyType) <= LossDetection->LargestAckEncryptLevel) {
+        //
+        // RACK timer.
+        // There is an outstanding packet with a later packet acknowledged.
+        // Set a timeout for the remainder of QUIC_TIME_REORDER_THRESHOLD.
+        // If it expires, we'll consider the packet lost.
+        //
+        *TimeoutType = LOSS_TIMER_RACK;
+        uint64_t RttUs = CXPLAT_MAX(Path->SmoothedRtt, Path->LatestRttSample);
+        TimeFires = OldestPacket->SentTime + QUIC_TIME_REORDER_THRESHOLD(RttUs);
+
+    } else if (!Path->GotFirstRttSample) {
+
+        //
+        // We don't have an RTT sample yet, so SmoothedRtt = InitialRtt.
+        //
+        *TimeoutType = LOSS_TIMER_INITIAL;
+        TimeFires =
+            LossDetection->TimeOfLastPacketSent +
+            ((Path->SmoothedRtt + 4 * Path->RttVariance) << LossDetection->ProbeCount);
+
+    } else {
+        *TimeoutType = LOSS_TIMER_PROBE;
+        TimeFires =
+            LossDetection->TimeOfLastPacketSent +
+            QuicLossDetectionComputeProbeTimeout(
+                LossDetection, Path, 1 << LossDetection->ProbeCount);
+    }
+
+    if (CxPlatTimeAtOrBefore64(TimeFires, TimeNow)) {
+        //
+        // Time already elapsed, so don't wait any more.
+        //
+        *Delay = 0;
+
+    } else {
+        *Delay = CxPlatTimeDiff64(TimeNow, TimeFires);
+
+        if (OldestPacket != NULL) {
+            //
+            // Limit the timeout to the remainder of the disconnect timeout if there
+            // is an outstanding packet.
+            //
+            const uint64_t DisconnectTime =
+                OldestPacket->SentTime + MS_TO_US(Connection->Settings.DisconnectTimeoutMs);
+            if (CxPlatTimeAtOrBefore64(DisconnectTime, TimeNow)) {
+                *Delay = 0;
+            } else {
+                const uint64_t MaxDelay = CxPlatTimeDiff64(TimeNow, DisconnectTime);
+                if (*Delay > MaxDelay) {
+                    *Delay = MaxDelay;
+                }
+            }
+        }
+    }
+
+    return TRUE;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicLossDetectionUpdateTimer(
@@ -267,116 +410,93 @@ QuicLossDetectionUpdateTimer(
         return;
     }
 
-    const QUIC_SENT_PACKET_METADATA* OldestPacket = // Oldest retransmittable packet.
-        QuicLossDetectionOldestOutstandingPacket(LossDetection);
+    //
+    // QUIC_CONN_TIMER_LOSS_DETECTION is one timer for the whole connection
+    // while loss detection is per path ID, so what it carries has to be the
+    // earliest deadline any path ID has -- and it must not be cancelled just
+    // because the path ID that happens to be calling has nothing outstanding.
+    //
+    // Cancelling it for all of them is #248: a path whose local address had
+    // gone away kept probing until a new path's acknowledgements cancelled the
+    // timer out from under it, after which nothing reached the dead-path check
+    // in QuicLossDetectionProcessTimerOperation and the path stayed active
+    // indefinitely. Which path ID last touched the timer decided whether a dead
+    // path was abandoned at all.
+    //
+    // Paying for an earlier deadline than a path ID's own is cheap: the expiry
+    // side already runs every path ID's loss detection
+    // (QuicPathIDSetProcessLossDetectionTimerOperation), and a path ID whose
+    // own deadline has not come yet finds nothing to do and re-arms.
+    //
+    QUIC_PATHID* PathIDs[QUIC_ACTIVE_PATH_ID_LIMIT] = {NULL};
+    uint8_t PathIDCount = 0;
+    const uint64_t TimeNow = CxPlatTimeUs64();
+    QUIC_LOSS_DETECTION* Earliest = NULL;
+    uint64_t EarliestDelay = 0;
+    QUIC_LOSS_TIMER_TYPE EarliestType = LOSS_TIMER_INITIAL;
 
-    if (OldestPacket == NULL &&
-        (QuicConnIsServer(Connection) ||
-         Connection->Crypto.TlsState.WriteKey == QUIC_PACKET_KEY_1_RTT)) {
+    if (!Connection->State.MultipathNegotiated) {
         //
-        // Only run the timer when there are outstanding packets, unless this
-        // is a client without 1-RTT keys, in which case the server might be
-        // doing amplification protection, which means more data might need to
-        // be sent to unblock it.
+        // Without multipath the connection has exactly one path ID -- every
+        // path shares Paths[0]'s -- so the caller's deadline is the
+        // connection's, and there is no reason to walk the set, or take its
+        // lock, on a path this hot.
         //
-        QuicConnTimerCancel(Connection, QUIC_CONN_TIMER_LOSS_DETECTION);
-        return;
-    }
-
-    QUIC_PATH* Path = QuicPathGetActive(&Connection->Paths); // TODO - Is this right?
-
-    if (!Path->IsPeerValidated && Path->Allowance < QuicPathGetMinSendAllowance(Path)) {
-        //
-        // Sending is restricted for amplification protection.
-        // Don't run the timer, because nothing can be sent when it fires.
-        //
-        QuicConnTimerCancel(Connection, QUIC_CONN_TIMER_LOSS_DETECTION);
-        return;
-    }
-
-    uint64_t TimeNow = CxPlatTimeUs64();
-
-    CXPLAT_DBG_ASSERT(Path->SmoothedRtt != 0);
-
-    uint64_t TimeFires;
-    QUIC_LOSS_TIMER_TYPE TimeoutType;
-    if (OldestPacket != NULL &&
-        OldestPacket->PacketNumber < LossDetection->LargestAck &&
-        QuicKeyTypeToEncryptLevel(OldestPacket->Flags.KeyType) <= LossDetection->LargestAckEncryptLevel) {
-        //
-        // RACK timer.
-        // There is an outstanding packet with a later packet acknowledged.
-        // Set a timeout for the remainder of QUIC_TIME_REORDER_THRESHOLD.
-        // If it expires, we'll consider the packet lost.
-        //
-        TimeoutType = LOSS_TIMER_RACK;
-        uint64_t RttUs = CXPLAT_MAX(Path->SmoothedRtt, Path->LatestRttSample);
-        TimeFires = OldestPacket->SentTime + QUIC_TIME_REORDER_THRESHOLD(RttUs);
-
-    } else if (!Path->GotFirstRttSample) {
-
-        //
-        // We don't have an RTT sample yet, so SmoothedRtt = InitialRtt.
-        //
-        TimeoutType = LOSS_TIMER_INITIAL;
-        TimeFires =
-            LossDetection->TimeOfLastPacketSent +
-            ((Path->SmoothedRtt + 4 * Path->RttVariance) << LossDetection->ProbeCount);
+        if (QuicLossDetectionComputeTimerDelay(
+                LossDetection, TimeNow, &EarliestDelay, &EarliestType)) {
+            Earliest = LossDetection;
+        }
 
     } else {
-        TimeoutType = LOSS_TIMER_PROBE;
-        TimeFires =
-            LossDetection->TimeOfLastPacketSent +
-            QuicLossDetectionComputeProbeTimeout(
-                LossDetection, Path, 1 << LossDetection->ProbeCount);
-    }
+        PathIDCount = QUIC_ACTIVE_PATH_ID_LIMIT;
+        QuicPathIDSetGetPathIDs(&Connection->PathIDs, PathIDs, &PathIDCount);
 
-    uint64_t Delay; // In microseconds
-    if (CxPlatTimeAtOrBefore64(TimeFires, TimeNow)) {
-        //
-        // Time already elapsed, so don't wait any more.
-        //
-        Delay = 0;
-
-    } else {
-        Delay = CxPlatTimeDiff64(TimeNow, TimeFires);
-
-        if (OldestPacket != NULL) {
-            //
-            // Limit the timeout to the remainder of the disconnect timeout if there
-            // is an outstanding packet.
-            //
-            const uint64_t DisconnectTime =
-                OldestPacket->SentTime + MS_TO_US(Connection->Settings.DisconnectTimeoutMs);
-            if (CxPlatTimeAtOrBefore64(DisconnectTime, TimeNow)) {
-                Delay = 0;
-            } else {
-                const uint64_t MaxDelay = CxPlatTimeDiff64(TimeNow, DisconnectTime);
-                if (Delay > MaxDelay) {
-                    Delay = MaxDelay;
-                }
+        for (uint8_t i = 0; i < PathIDCount; ++i) {
+            uint64_t PathIDDelay;
+            QUIC_LOSS_TIMER_TYPE PathIDType;
+            if (QuicLossDetectionComputeTimerDelay(
+                    &PathIDs[i]->LossDetection, TimeNow, &PathIDDelay, &PathIDType) &&
+                (Earliest == NULL || PathIDDelay < EarliestDelay)) {
+                Earliest = &PathIDs[i]->LossDetection;
+                EarliestDelay = PathIDDelay;
+                EarliestType = PathIDType;
             }
         }
     }
 
-    if (Delay == 0 && ExecuteImmediatelyIfNecessary) {
+    if (Earliest == NULL) {
+        QuicConnTimerCancel(Connection, QUIC_CONN_TIMER_LOSS_DETECTION);
+
+    } else if (EarliestDelay == 0 && ExecuteImmediatelyIfNecessary) {
         //
         // In some cases if the timer already should have elapsed we will
         // immediately process it inline. Otherwise (the normal case) we will
         // just queue the timer to be processed after the current work.
         //
-        QuicLossDetectionProcessTimerOperation(LossDetection);
+        // The path ID processed is whichever one is due, not necessarily the
+        // caller: the timer belongs to the connection, so the work it stands
+        // for does too.
+        //
+        QuicLossDetectionProcessTimerOperation(Earliest);
 
     } else {
         QuicTraceEvent(
             ConnLossDetectionTimerSet,
             "[conn][%p] Setting loss detection %hhu timer for %u us. (ProbeCount=%hu)",
             Connection,
-            TimeoutType,
-            (uint32_t)Delay,
-            LossDetection->ProbeCount);
-        UNREFERENCED_PARAMETER(TimeoutType);
-        QuicConnTimerSetEx(Connection, QUIC_CONN_TIMER_LOSS_DETECTION, Delay, TimeNow);
+            EarliestType,
+            (uint32_t)EarliestDelay,
+            Earliest->ProbeCount);
+        UNREFERENCED_PARAMETER(EarliestType);
+        QuicConnTimerSetEx(Connection, QUIC_CONN_TIMER_LOSS_DETECTION, EarliestDelay, TimeNow);
+    }
+
+    //
+    // Held until here so the loss detection picked above, and anything the
+    // processing of it touched, stays alive for the call.
+    //
+    for (uint8_t i = 0; i < PathIDCount; ++i) {
+        QuicPathIDRelease(PathIDs[i], QUIC_PATHID_REF_LOOKUP);
     }
 }
 
