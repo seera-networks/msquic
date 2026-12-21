@@ -461,6 +461,24 @@ QuicPathGetMinSendAllowance(
             QuicAddrGetFamily(&Path->Route.RemoteAddress));
 }
 
+//
+// Whether an address names something the connection actually holds, as opposed
+// to the unspecified address a caller passes to leave the choice to the stack.
+// Same test the binding configuration makes to decide whether to pass an
+// address at all, and the gate on the ConnLocalAddrAdded/ConnRemoteAddrAdded
+// and ConnLocalAddrRemoved/ConnRemoteAddrRemoved events for a path: announcing
+// "::" as an address the connection gained, or reporting its loss, says
+// nothing.
+//
+QUIC_INLINE
+BOOLEAN
+QuicAddrIsSpecified(
+    _In_ const QUIC_ADDR* Addr
+    )
+{
+    return !QuicAddrIsWildCard(Addr) || QuicAddrGetPort(Addr) != 0;
+}
+
 typedef enum QUIC_PATH_VALID_REASON {
     QUIC_PATH_VALID_INITIAL_TOKEN,
     QUIC_PATH_VALID_HANDSHAKE_PACKET,

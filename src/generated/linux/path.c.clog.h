@@ -259,10 +259,10 @@ tracepoint(CLOG_PATH_C, ConnPathRemoved , arg2, arg3);\
 // Decoder Ring for ConnLocalAddrRemoved
 // [conn][%p] Removed Local IP: %!ADDR!
 // QuicTraceEvent(
-        ConnLocalAddrRemoved,
-        "[conn][%p] Removed Local IP: %!ADDR!",
-        Connection,
-        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+            ConnLocalAddrRemoved,
+            "[conn][%p] Removed Local IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
 // arg2 = arg2 = Connection = arg2
 // arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress) = arg3
 ----------------------------------------------------------*/
@@ -279,10 +279,10 @@ tracepoint(CLOG_PATH_C, ConnLocalAddrRemoved , arg2, arg3_len, arg3);\
 // Decoder Ring for ConnRemoteAddrRemoved
 // [conn][%p] Removed Remote IP: %!ADDR!
 // QuicTraceEvent(
-        ConnRemoteAddrRemoved,
-        "[conn][%p] Removed Remote IP: %!ADDR!",
-        Connection,
-        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+            ConnRemoteAddrRemoved,
+            "[conn][%p] Removed Remote IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
 // arg2 = arg2 = Connection = arg2
 // arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress) = arg3
 ----------------------------------------------------------*/
@@ -331,6 +331,26 @@ tracepoint(CLOG_PATH_C, ConnError , arg2, arg3);\
 #ifndef _clog_5_ARGS_TRACE_ConnPathValidated
 #define _clog_5_ARGS_TRACE_ConnPathValidated(uniqueId, encoded_arg_string, arg2, arg3, arg4)\
 tracepoint(CLOG_PATH_C, ConnPathValidated , arg2, arg3, arg4);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
+// Decoder Ring for ConnLocalAddrAdded
+// [conn][%p] New Local IP: %!ADDR!
+// QuicTraceEvent(
+        ConnLocalAddrAdded,
+        "[conn][%p] New Local IP: %!ADDR!",
+        Connection,
+        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+// arg2 = arg2 = Connection = arg2
+// arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress) = arg3
+----------------------------------------------------------*/
+#ifndef _clog_5_ARGS_TRACE_ConnLocalAddrAdded
+#define _clog_5_ARGS_TRACE_ConnLocalAddrAdded(uniqueId, encoded_arg_string, arg2, arg3, arg3_len)\
+tracepoint(CLOG_PATH_C, ConnLocalAddrAdded , arg2, arg3_len, arg3);\
 
 #endif
 

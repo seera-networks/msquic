@@ -10954,6 +10954,29 @@ QuicConnAddPath(
     // QuicConnOpenNewPaths when the handshake is confirmed.
     //
     if (!Connection->State.Connected) {
+        //
+        // Announced here because nothing else will until the path opens, and it
+        // may be removed before it ever does -- QUIC_PARAM_CONN_REMOVE_PATH
+        // before Start is exactly that, and so is a reconciler path traded away
+        // for a slot. QuicConnOpenNewPath announces again when the path opens,
+        // with the address the binding actually resolved; this one is the
+        // address asked for, which is all the path has to go on in the
+        // meantime.
+        //
+        if (QuicAddrIsSpecified(&Path->Route.LocalAddress)) {
+            QuicTraceEvent(
+                ConnLocalAddrAdded,
+                "[conn][%p] New Local IP: %!ADDR!",
+                Connection,
+                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+        }
+        if (QuicAddrIsSpecified(&Path->Route.RemoteAddress)) {
+            QuicTraceEvent(
+                ConnRemoteAddrAdded,
+                "[conn][%p] New Remote IP: %!ADDR!",
+                Connection,
+                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+        }
         goto Done;
     }
 
@@ -11424,19 +11447,22 @@ QuicConnRemovePath(
                         // Paths[0] and only forgets the addresses set on it. So
                         // QuicPathRemove never runs, and the removal traces it
                         // would have emitted are taken here instead. Each is
-                        // conditioned on that address having been set, so
-                        // nothing claims to remove an address the connection
-                        // never held: Route keeps a zeroed QUIC_ADDR until one
-                        // is.
+                        // conditioned on that address having been set and on it
+                        // naming something real, so nothing claims to remove an
+                        // address the connection never held: QuicConnAddPath
+                        // raises both flags together even when the caller left
+                        // one of the two unspecified.
                         //
-                        if (Connection->State.LocalAddressSet) {
+                        if (Connection->State.LocalAddressSet &&
+                            QuicAddrIsSpecified(&Path->Route.LocalAddress)) {
                             QuicTraceEvent(
                                 ConnLocalAddrRemoved,
                                 "[conn][%p] Removed Local IP: %!ADDR!",
                                 Connection,
                                 CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
                         }
-                        if (Connection->State.RemoteAddressSet) {
+                        if (Connection->State.RemoteAddressSet &&
+                            QuicAddrIsSpecified(&Path->Route.RemoteAddress)) {
                             QuicTraceEvent(
                                 ConnRemoteAddrRemoved,
                                 "[conn][%p] Removed Remote IP: %!ADDR!",
