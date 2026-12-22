@@ -1272,14 +1272,6 @@ TEST(Basic, LocalAddressChangeAutoOffline) {
     QuicTestLocalAddressChangeAutoOffline();
 }
 
-TEST(Basic, LocalAddressChangeAutoServerMigration) {
-    if (TestingKernelMode) {
-        GTEST_SKIP() << "QuicTestLocalAddressChangeAutoServerMigration is user-mode only.";
-    }
-    TestLogger Logger("QuicTestLocalAddressChangeAutoServerMigration");
-    QuicTestLocalAddressChangeAutoServerMigration();
-}
-
 TEST(Basic, LocalAddressChangeAutoRoute) {
     if (TestingKernelMode) {
         GTEST_SKIP() << "QuicTestLocalAddressChangeAutoRoute is user-mode only.";
@@ -2892,24 +2884,6 @@ TEST_P(WithFamilyArgs, AddressDiscovery) {
         QuicTestAddressDiscovery(GetParam());
     }
 
-}
-
-TEST_P(WithProbePathArgs, ServerProbePath) {
-    TestLoggerT<ParamType> Logger("QuicTestServerProbePath", GetParam());
-    if (TestingKernelMode) {
-        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestServerProbePath), GetParam()));
-    } else {
-        QuicTestServerProbePath(GetParam());
-    }
-}
-
-TEST_P(WithMigrationArgs, ServerMigration) {
-    TestLoggerT<ParamType> Logger("QuicTestServerMigration", GetParam());
-    if (TestingKernelMode) {
-        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestServerMigration), GetParam()));
-    } else {
-        QuicTestServerMigration(GetParam());
-    }
 }
 
 #endif // QUIC_API_ENABLE_PREVIEW_FEATURES

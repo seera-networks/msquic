@@ -602,8 +602,6 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestMigration_NoShareBinding);
     RegisterTestFunction(QuicTestMigration_WithShareBinding);
     RegisterTestFunction(QuicTestAddressDiscovery);
-    RegisterTestFunction(QuicTestServerProbePath);
-    RegisterTestFunction(QuicTestServerMigration);
     RegisterTestFunction(QuicTestMultipath);
     RegisterTestFunction(QuicTestMultipathUnsharedBinding);
     RegisterTestFunction(QuicTestMultipathPathDeath);

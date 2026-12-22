@@ -843,21 +843,6 @@ tracepoint(CLOG_SETTINGS_C, SettingPathValidatedEventEnabled , arg2);\
 
 
 /*----------------------------------------------------------
-// Decoder Ring for SettingServerMigrationEnabled
-// [sett] ServerMigrationEnabled = %hhu
-// QuicTraceLogVerbose(SettingServerMigrationEnabled,      "[sett] ServerMigrationEnabled = %hhu", Settings->ServerMigrationEnabled);
-// arg2 = arg2 = Settings->ServerMigrationEnabled = arg2
-----------------------------------------------------------*/
-#ifndef _clog_3_ARGS_TRACE_SettingServerMigrationEnabled
-#define _clog_3_ARGS_TRACE_SettingServerMigrationEnabled(uniqueId, encoded_arg_string, arg2)\
-tracepoint(CLOG_SETTINGS_C, SettingServerMigrationEnabled , arg2);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
 // Decoder Ring for SettingAddAddress
 // [sett] AddAddressMode         = %hhu
 // QuicTraceLogVerbose(SettingAddAddress,                  "[sett] AddAddressMode         = %hhu", Settings->AddAddressMode);

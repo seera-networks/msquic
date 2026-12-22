@@ -1435,9 +1435,7 @@ QuicBindingCreateConnection(
     Bound->SequenceNumber = QUIC_VAR_INT_MAX;
     Bound->SequenceNumberValid = FALSE;
     Bound->ObservedAddressSet = FALSE;
-    Bound->SendAddAddress = FALSE;
     Bound->Removing = FALSE;
-    Bound->SendRemoveAddress = FALSE;
     Bound->Binding = Binding;
 
     CxPlatListInsertTail(&NewConnection->BoundAddresses, &Bound->Link);

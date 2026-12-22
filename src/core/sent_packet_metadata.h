@@ -90,9 +90,6 @@ typedef struct QUIC_SENT_FRAME_METADATA {
             QUIC_VAR_INT Sequence;
         } OBSERVED_ADDRESS;
         struct {
-            QUIC_VAR_INT Sequence;
-        } ADD_ADDRESS;
-        struct {
             //
             // Which path asked, so a lost request can be re-queued on it. The
             // frame carries no identifier of its own -- it is two addresses --
@@ -103,9 +100,6 @@ typedef struct QUIC_SENT_FRAME_METADATA {
             //
             uint32_t PathId;
         } STATELESS_PUNCH_ME_NOW;
-        struct {
-            QUIC_VAR_INT Sequence;
-        } REMOVE_ADDRESS;
         struct {
             //
             // Which advertised set this frame carried. Needed on acknowledgement

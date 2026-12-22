@@ -4163,12 +4163,12 @@ impl QUIC_SETTINGS__bindgen_ty_1__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub fn ServerMigrationEnabled(&self) -> u64 {
+    pub fn ReservedServerMigrationEnabled(&self) -> u64 {
         unsafe { ::std::mem::transmute(self._bitfield_1.get_const::<46usize, 1u8>() as u64) }
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub fn set_ServerMigrationEnabled(&mut self, val: u64) {
+    pub fn set_ReservedServerMigrationEnabled(&mut self, val: u64) {
         unsafe {
             let val: u64 = ::std::mem::transmute(val);
             self._bitfield_1.set_const::<46usize, 1u8>(val as u64)
@@ -4176,7 +4176,7 @@ impl QUIC_SETTINGS__bindgen_ty_1__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub unsafe fn ServerMigrationEnabled_raw(this: *const Self) -> u64 {
+    pub unsafe fn ReservedServerMigrationEnabled_raw(this: *const Self) -> u64 {
         unsafe {
             ::std::mem::transmute(
                 <__BindgenBitfieldUnit<[u8; 8usize]>>::raw_get_const::<46usize, 1u8>(
@@ -4187,7 +4187,7 @@ impl QUIC_SETTINGS__bindgen_ty_1__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub unsafe fn set_ServerMigrationEnabled_raw(this: *mut Self, val: u64) {
+    pub unsafe fn set_ReservedServerMigrationEnabled_raw(this: *mut Self, val: u64) {
         unsafe {
             let val: u64 = ::std::mem::transmute(val);
             <__BindgenBitfieldUnit<[u8; 8usize]>>::raw_set_const::<46usize, 1u8>(
@@ -4595,7 +4595,7 @@ impl QUIC_SETTINGS__bindgen_ty_1__bindgen_ty_1 {
         XdpEnabled: u64,
         QTIPEnabled: u64,
         ReservedRioEnabled: u64,
-        ServerMigrationEnabled: u64,
+        ReservedServerMigrationEnabled: u64,
         AddAddressMode: u64,
         IgnoreUnreachable: u64,
         MultipathEnabled: u64,
@@ -4815,9 +4815,9 @@ impl QUIC_SETTINGS__bindgen_ty_1__bindgen_ty_1 {
             ReservedRioEnabled as u64
         });
         __bindgen_bitfield_unit.set_const::<46usize, 1u8>({
-            let ServerMigrationEnabled: u64 =
-                unsafe { ::std::mem::transmute(ServerMigrationEnabled) };
-            ServerMigrationEnabled as u64
+            let ReservedServerMigrationEnabled: u64 =
+                unsafe { ::std::mem::transmute(ReservedServerMigrationEnabled) };
+            ReservedServerMigrationEnabled as u64
         });
         __bindgen_bitfield_unit.set_const::<47usize, 1u8>({
             let AddAddressMode: u64 = unsafe { ::std::mem::transmute(AddAddressMode) };
@@ -5216,12 +5216,12 @@ impl QUIC_SETTINGS__bindgen_ty_2__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub fn ServerMigrationEnabled(&self) -> u64 {
+    pub fn ReservedServerMigrationEnabled(&self) -> u64 {
         unsafe { ::std::mem::transmute(self._bitfield_1.get_const::<9usize, 1u8>() as u64) }
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub fn set_ServerMigrationEnabled(&mut self, val: u64) {
+    pub fn set_ReservedServerMigrationEnabled(&mut self, val: u64) {
         unsafe {
             let val: u64 = ::std::mem::transmute(val);
             self._bitfield_1.set_const::<9usize, 1u8>(val as u64)
@@ -5229,7 +5229,7 @@ impl QUIC_SETTINGS__bindgen_ty_2__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub unsafe fn ServerMigrationEnabled_raw(this: *const Self) -> u64 {
+    pub unsafe fn ReservedServerMigrationEnabled_raw(this: *const Self) -> u64 {
         unsafe {
             ::std::mem::transmute(
                 <__BindgenBitfieldUnit<[u8; 8usize]>>::raw_get_const::<9usize, 1u8>(
@@ -5240,7 +5240,7 @@ impl QUIC_SETTINGS__bindgen_ty_2__bindgen_ty_1 {
     }
     #[inline]
     #[allow(unnecessary_transmutes)]
-    pub unsafe fn set_ServerMigrationEnabled_raw(this: *mut Self, val: u64) {
+    pub unsafe fn set_ReservedServerMigrationEnabled_raw(this: *mut Self, val: u64) {
         unsafe {
             let val: u64 = ::std::mem::transmute(val);
             <__BindgenBitfieldUnit<[u8; 8usize]>>::raw_set_const::<9usize, 1u8>(
@@ -5471,7 +5471,7 @@ impl QUIC_SETTINGS__bindgen_ty_2__bindgen_ty_1 {
         XdpEnabled: u64,
         QTIPEnabled: u64,
         ReservedRioEnabled: u64,
-        ServerMigrationEnabled: u64,
+        ReservedServerMigrationEnabled: u64,
         IgnoreUnreachable: u64,
         MultipathEnabled: u64,
         SendObservedAddressReports: u64,
@@ -5519,9 +5519,9 @@ impl QUIC_SETTINGS__bindgen_ty_2__bindgen_ty_1 {
             ReservedRioEnabled as u64
         });
         __bindgen_bitfield_unit.set_const::<9usize, 1u8>({
-            let ServerMigrationEnabled: u64 =
-                unsafe { ::std::mem::transmute(ServerMigrationEnabled) };
-            ServerMigrationEnabled as u64
+            let ReservedServerMigrationEnabled: u64 =
+                unsafe { ::std::mem::transmute(ReservedServerMigrationEnabled) };
+            ReservedServerMigrationEnabled as u64
         });
         __bindgen_bitfield_unit.set_const::<10usize, 1u8>({
             let IgnoreUnreachable: u64 = unsafe { ::std::mem::transmute(IgnoreUnreachable) };

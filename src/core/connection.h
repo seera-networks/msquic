@@ -242,8 +242,6 @@ typedef union QUIC_CONNECTION_STATE {
         //
         BOOLEAN DisableConnIDGen : 1;
 #endif
-        BOOLEAN ServerMigrationNegotiated : 1;
-
         //
         // The peer negotiated draft-munizaga-quic-alternative-server-address.
         // Client-sent, so on a server this means the client asked for the
@@ -386,11 +384,12 @@ typedef struct QUIC_CONN_STATS {
 //   MANUAL         the application manages them. It gets the four events and
 //                  acts through ADD_PATH / ACTIVATE_PATH / REMOVE_PATH, and
 //                  there is no table at all.
-//   NAT_TRAVERSAL  the connection manages its paths, but from the older
-//                  ADD_ADDRESS frames rather than from the table, because
-//                  PUNCH_ME_NOW names the server's address by a sequence
-//                  number only those frames carry. #173 is what moves it onto
-//                  the table.
+//   NAT_TRAVERSAL  the connection manages its paths, as AUTO does, but
+//                  punches first and only where a candidate is set. It used
+//                  to work off the ADD_ADDRESS frames rather than the table,
+//                  because PUNCH_ME_NOW named the server's address by a
+//                  sequence number only those frames carried; #173 moved it
+//                  onto the table and #256 retired the frames.
 //
 // Reports go to MANUAL alone, because there the events are the whole
 // interface.
@@ -652,9 +651,8 @@ typedef struct QUIC_CONNECTION {
     //
     // Each entry carries the sequence number this connection assigned it, not
     // one the peer sent: the draft has no per-address sequence numbers, and
-    // the path machinery identifies a peer address by one. Assigning them
-    // locally keeps QuicConnProcessAddAddress and the REMOVE_ADDRESS operation
-    // usable unchanged.
+    // the two MANUAL events name an address by one. Assigning them locally is
+    // what keeps that API shape, which predates this draft, working.
     //
     uint8_t AltAddrCount;
     struct {
@@ -1085,8 +1083,6 @@ typedef struct QUIC_BOUND_ADDRESS_LIST_ENTRY {
     // asserting a preference the application has not expressed.
     //
     BOOLEAN PreferredToCurrentPath : 1;
-    BOOLEAN SendAddAddress : 1;
-    BOOLEAN SendRemoveAddress : 1;
     BOOLEAN Removing : 1;
 
 } QUIC_BOUND_ADDRESS_LIST_ENTRY;
@@ -2158,13 +2154,6 @@ QuicConnOpenNewPaths(
     _In_ QUIC_CONNECTION* Connection
     );
 
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
-QuicConnProcessAddAddress(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_ADD_ADDRESS_EX* Frame
-    );
-
 //
 // Rebuilds the candidate pair table from the host's local addresses and the
 // remote addresses this connection knows about.
@@ -2214,21 +2203,14 @@ QuicConnQueueReconcile(
 
 //
 // Processes an ALTERNATIVE_ADDRESS frame: the peer's whole advertised set.
-// Diffs it against the stored copy and drives the same add and remove paths
-// the per-address frames do.
+// Diffs it against the stored copy, reports the difference to a MANUAL
+// application and leaves the rest to the reconciler.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 QuicConnProcessAlternativeAddress(
     _In_ QUIC_CONNECTION* Connection,
     _In_ const QUIC_ALTERNATIVE_ADDRESS_EX* Frame
-    );
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
-QuicConnProcessRemoveAddress(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_REMOVE_ADDRESS_EX* Frame
     );
 
 //

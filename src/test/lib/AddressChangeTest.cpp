@@ -554,8 +554,8 @@ QuicTestLocalAddressChangeAuto(
 //
 // Stage 5 of #157: NAT_TRAVERSAL gets the same local-address handling.
 //
-// The mode is documented as "like AUTO" and its paths come from the older
-// ADD_ADDRESS frames, so it is only the *remote* half it does differently.
+// The mode is documented as "like AUTO" and differs only in the *remote*
+// half, where a pair becomes a path only with a configured candidate.
 // Consolidating the switch made it easy to get this wrong in the other
 // direction: with reports keyed on MANUAL and migration keyed on AUTO alone, a
 // NAT_TRAVERSAL connection whose active address went away was migrated by
@@ -771,82 +771,6 @@ QuicTestLocalAddressChangeAutoOffline(
 
     TEST_FALSE(Context.LocalAddrChangedEvent.WaitTimeout(300));
     TEST_FALSE(Context.ShutdownEvent.WaitTimeout(100));
-}
-
-//
-// AUTO is accepted but inert on a connection that negotiated server-initiated
-// migration, because QuicConnActivatePath and friends reject a client's calls
-// on one. Worth a test of its own: the failure mode would be AUTO quietly
-// fighting the path APIs on every reconciliation.
-//
-void
-QuicTestLocalAddressChangeAutoServerMigration(
-    )
-{
-    AddressChangeContext Context;
-
-    MsQuicRegistration Registration {true};
-    TEST_QUIC_SUCCEEDED(Registration.GetInitStatus());
-
-    MsQuicSettings ServerSettings;
-    ServerSettings.SetServerMigrationEnabled(true);
-    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", ServerSettings, ServerSelfSignedCredConfig);
-    TEST_QUIC_SUCCEEDED(ServerConfiguration.GetInitStatus());
-
-    MsQuicSettings ClientSettings;
-    ClientSettings.SetServerMigrationEnabled(true);
-    ClientSettings.SetAddAddressMode(QUIC_ADD_ADDRESS_AUTO);
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", ClientSettings, MsQuicCredentialConfig{});
-    TEST_QUIC_SUCCEEDED(ClientConfiguration.GetInitStatus());
-
-    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, MsQuicConnection::NoOpCallback);
-    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
-
-    QuicAddr ServerLocalAddr(QUIC_ADDRESS_FAMILY_INET);
-    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
-    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
-
-    MsQuicConnection Connection(Registration, CleanUpManual, AddressChangeContext::Callback, &Context);
-    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
-
-    TEST_QUIC_SUCCEEDED(
-        Connection.Start(
-            ClientConfiguration,
-            QUIC_ADDRESS_FAMILY_INET,
-            QUIC_TEST_LOOPBACK_FOR_AF(QUIC_ADDRESS_FAMILY_INET),
-            ServerLocalAddr.GetPort()));
-    TEST_TRUE(Context.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-
-    QuicAddr ClientLocalAddr;
-    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(ClientLocalAddr));
-
-    QUIC_ADDR Alternate;
-    if (!AlternateLoopbackAddress(&ClientLocalAddr.SockAddr, &Alternate)) {
-        return;
-    }
-
-    //
-    // The same injection that migrates an ordinary AUTO connection. Here it
-    // must do nothing at all.
-    //
-    Context.LocalAddrChangedEvent.Reset();
-    TEST_QUIC_SUCCEEDED(InjectAddresses(&Alternate, 1));
-
-    TEST_FALSE(Context.LocalAddrChangedEvent.WaitTimeout(500));
-    TEST_EQUAL(0u, Context.LocalAddrChangeCount);
-
-    //
-    // Still on the address it started on.
-    //
-    // N.B. Deliberately not asserting the connection is still up. A connection
-    // with server migration negotiated shuts itself down with transport error 1
-    // after roughly half a second of idling, with or without any address change
-    // in the picture -- see #143. That is not this feature's doing, and
-    // asserting on it here would make this test fail for an unrelated reason.
-    //
-    QuicAddr StillLocalAddr;
-    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(StillLocalAddr));
-    TEST_TRUE(QuicAddrCompare(&ClientLocalAddr.SockAddr, &StillLocalAddr.SockAddr));
 }
 
 static

@@ -2087,20 +2087,17 @@ QuicConnAutoMigrate(
     )
 {
     //
-    // The path APIs reject a client's calls once server migration is
-    // negotiated, and a server's unless it is. AUTO is therefore inert on such
-    // a connection: the setting is accepted, nothing happens, and it is said
-    // once instead of on every reconciliation.
+    // The path APIs are a client's, so AUTO is inert on a server: the setting
+    // is accepted, nothing happens, and it is said once instead of on every
+    // reconciliation.
     //
-    if ((QuicConnIsClient(Connection) && Connection->Settings.ServerMigrationEnabled) ||
-        (QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         if (!Connection->AutoMigrationUnavailableTraced) {
             Connection->AutoMigrationUnavailableTraced = TRUE;
             QuicTraceLogConnWarning(
                 AutoMigrationUnavailableMode,
                 Connection,
-                "QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated");
+                "QUIC_ADD_ADDRESS_AUTO does nothing on a server");
         }
         return;
     }
@@ -4717,21 +4714,6 @@ QuicConnGenerateLocalTransportParameters(
                           QUIC_TP_FLAG_TIMESTAMP_SEND_ENABLED;
     }
 
-    if (!QuicConnIsQMux(Connection) && Connection->Settings.ServerMigrationEnabled) {
-        if (!Connection->State.ShareBinding) {
-            //
-            // Server migration requires a non-zero source CID.
-            //
-            QuicTraceEvent(
-                ConnError,
-                "[conn][%p] ERROR, %s.",
-                Connection,
-                "Server migration requires non-zero length connection IDs");
-            return QUIC_STATUS_INVALID_PARAMETER;
-        }
-        LocalTP->Flags |= QUIC_TP_FLAG_SERVER_MIGRATION;
-    }
-
     if (QuicConnIsQMux(Connection)) {
         LocalTP->Flags |= QX_TP_FLAG_MAX_RECORD_SIZE;
         LocalTP->MaxRecordSize = QX_TP_MAX_RECORD_SIZE_DEFAULT;
@@ -4776,23 +4758,20 @@ QuicConnGenerateLocalTransportParameters(
     // there because the older PUNCH_ME_NOW paired a request to an advertised
     // address by that frame's per-address sequence number, which this draft's
     // single frame-level number cannot express -- so the mode stayed on
-    // ADD_ADDRESS and a frame that is now gone. The stateless punch names the
-    // pair by address instead, so there is nothing left to withhold it for,
-    // and withholding it would now be the thing that breaks the mode: without
-    // the advertised set the candidate pair table has no remotes to pair
-    // against, and NAT traversal is a policy over that table.
+    // ADD_ADDRESS, a frame that is now gone as well. The stateless punch names
+    // the pair by address instead, so there is nothing left to withhold it
+    // for, and withholding it would now be the thing that breaks the mode:
+    // without the advertised set the candidate pair table has no remotes to
+    // pair against, and NAT traversal is a policy over that table.
     //
-    // Not offered with server migration enabled. A client that negotiates that
-    // hands path creation to the server, and QuicConnProcessAddAddress refuses
-    // every address a client is told about in that state -- so offering the
-    // extension would have the client acknowledge the frames, advance its
-    // sequence number and store the set, then reject every address in it.
-    // Silently inert is the worst of the three outcomes; not negotiating says
-    // so honestly. That is also what keeps the ADD_ADDRESS frames alive: they
-    // are the fallback for a peer this parameter was never agreed with.
+    // Offered unconditionally by a client as of #256. It used to be withheld
+    // when server migration was enabled, because such a client handed path
+    // creation to the server and would have rejected every address it was
+    // told about; the extension that made that trade-off went with the same
+    // change, and this parameter is now the only way an address is advertised
+    // at all.
     //
-    if (QuicConnIsClient(Connection) &&
-        !Connection->Settings.ServerMigrationEnabled) {
+    if (QuicConnIsClient(Connection)) {
         LocalTP->Flags |= QUIC_TP_FLAG_ALTERNATIVE_ADDRESS;
     }
 
@@ -5535,24 +5514,19 @@ QuicConnProcessPeerTransportParameters(
             QuicConnIndicateEvent(Connection, &Event);
         }
 
-        if (Connection->Settings.ServerMigrationEnabled) {
-            Connection->State.ServerMigrationNegotiated =
-                !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_SERVER_MIGRATION);
-        }
-
         //
         // Asymmetric, because the parameter is: a server learns the client
         // wants the extension by receiving it, and a client knows it is in
         // effect because it sent it. The client cannot read this off the
         // peer's parameters -- a server is forbidden to echo it -- so it is
-        // taken from the same condition that decided to send it.
+        // taken from the same condition that decided to send it, which since
+        // #256 is simply being a client.
         //
         if (QuicConnIsServer(Connection)) {
             Connection->State.AlternativeAddressNegotiated =
                 !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_ALTERNATIVE_ADDRESS);
         } else {
-            Connection->State.AlternativeAddressNegotiated =
-                !Connection->Settings.ServerMigrationEnabled;
+            Connection->State.AlternativeAddressNegotiated = TRUE;
         }
 
         //
@@ -8537,40 +8511,6 @@ QuicConnRecvFrames(
             break;
         }
 
-        case QUIC_FRAME_ADD_ADDRESS_V4:
-        case QUIC_FRAME_ADD_ADDRESS_V6: {
-            QUIC_ADD_ADDRESS_EX Frame;
-            if (!QuicAddAddressFrameDecode(FrameType, PayloadLength, Payload, &Offset, &Frame)) {
-                QuicTraceEvent(
-                    ConnError,
-                    "[conn][%p] ERROR, %s.",
-                    Connection,
-                    "Decoding ADD_ADDRESS frame");
-                QuicConnTransportError(Connection, QUIC_ERROR_FRAME_ENCODING_ERROR);
-                return FALSE;
-            }
-            if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-                (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
-                QuicTraceEvent(
-                    ConnError,
-                    "[conn][%p] ERROR, %s.",
-                    Connection,
-                    "Server received ADD_ADDRESS frame");
-                QuicConnTransportError(Connection, QUIC_ERROR_PROTOCOL_VIOLATION);
-                return FALSE;
-            }
-            QUIC_STATUS Status = QuicConnProcessAddAddress(Connection, &Frame);
-            if (QUIC_FAILED(Status)) {
-                QuicTraceEvent(
-                    ConnErrorStatus,
-                    "[conn][%p] ERROR, %u, %s.",
-                    Connection,
-                    Status,
-                    "Process ADD_ADDRESS frame");
-            }
-            break;
-        }
-
         case QUIC_FRAME_ALTERNATIVE_ADDRESS: {
             QUIC_ALTERNATIVE_ADDRESS_EX Frame;
             if (!QuicAlternativeAddressFrameDecode(PayloadLength, Payload, &Offset, &Frame)) {
@@ -8612,39 +8552,6 @@ QuicConnRecvFrames(
                     Connection,
                     Status,
                     "Process ALTERNATIVE_ADDRESS frame");
-            }
-            break;
-        }
-
-        case QUIC_FRAME_REMOVE_ADDRESS: {
-            QUIC_REMOVE_ADDRESS_EX Frame;
-            if (!QuicRemoveAddressFrameDecode(PayloadLength, Payload, &Offset, &Frame)) {
-                QuicTraceEvent(
-                    ConnError,
-                    "[conn][%p] ERROR, %s.",
-                    Connection,
-                    "Decoding REMOVE_ADDRESS frame");
-                QuicConnTransportError(Connection, QUIC_ERROR_FRAME_ENCODING_ERROR);
-                return FALSE;
-            }
-            if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-                (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
-                QuicTraceEvent(
-                    ConnError,
-                    "[conn][%p] ERROR, %s.",
-                    Connection,
-                    "Server received REMOVE_ADDRESS frame");
-                QuicConnTransportError(Connection, QUIC_ERROR_PROTOCOL_VIOLATION);
-                return FALSE;
-            }
-            QUIC_STATUS Status = QuicConnProcessRemoveAddress(Connection, &Frame);
-            if (QUIC_FAILED(Status)) {
-                QuicTraceEvent(
-                    ConnErrorStatus,
-                    "[conn][%p] ERROR, %u, %s.",
-                    Connection,
-                    Status,
-                    "Process REMOVE_ADDRESS frame");
             }
             break;
         }
@@ -8757,8 +8664,8 @@ QuicConnRecvFrames(
             // Which of this server's advertised addresses the request is
             // about. By address and port, which is what the frame carries and
             // the whole reason this draft needs no per-attempt state: the
-            // older mechanism looked the entry up by a sequence number only
-            // the ADD_ADDRESS frames carried.
+            // retired ADD_ADDRESS mechanism looked the entry up by a
+            // sequence number only those frames carried.
             //
             // No match is not an error. The server may have withdrawn the
             // address, or never advertised it, and the draft asks only that
@@ -8931,8 +8838,7 @@ QuicConnRecvPostProcessing(
         CurrentPath->GotValidPacket = TRUE;
 
         if (!CurrentPath->IsActive &&
-            ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-             (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated))) {
+            QuicConnIsServer(Connection)) {
 
             //
             // This is the first valid packet received on this non-active path.
@@ -9016,8 +8922,7 @@ QuicConnRecvPostProcessing(
         }
     }
 
-    if (((QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated) ||
-         (QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated)) &&
+    if (QuicConnIsServer(Connection) &&
         !Connection->State.MultipathNegotiated &&
         Packet->HasNonProbingFrame &&
         Packet->NewLargestPacketNumber &&
@@ -9415,8 +9320,7 @@ QuicConnRecvDatagrams(
     }
 
     QUIC_PATH_SET* PathSet = &Connection->Paths;
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         //
         // Any new paths created here were created before packet validation. Now
         // remove any non-active paths that didn't get any valid packets.
@@ -10635,8 +10539,7 @@ QuicConnAddBoundAddress(
     //   - Servers must not add addresses once migration has been negotiated.
     //
 
-    if ((QuicConnIsClient(Connection) && !Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsClient(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
     //
@@ -10750,7 +10653,6 @@ QuicConnAddBoundAddress(
     Bound->ObservedAddressSet = FALSE;
     Bound->SequenceNumberValid = FALSE;
     Bound->SequenceNumber = QUIC_VAR_INT_MAX;
-    Bound->SendAddAddress = FALSE;
     Bound->Removing = FALSE;
     //
     // Explicit, because the entry comes from an unzeroed allocation and every
@@ -10759,7 +10661,6 @@ QuicConnAddBoundAddress(
     // withdrawal was still in flight.
     //
     Bound->WithdrawnAtAltSequenceNumber = 0;
-    Bound->SendRemoveAddress = FALSE;
 
     CxPlatListInsertTail(&Connection->BoundAddresses, &Bound->Link);
     Connection->BoundAddressesCount++;
@@ -10778,7 +10679,7 @@ QuicConnAddBoundAddress(
 }
 
 // Adds a new observed address for a bound address.
-// This function invokes sending of ADD_ADDRESS frame.
+// This function invokes sending of the ALTERNATIVE_ADDRESS frame.
 _IRQL_requires_max_(PASSIVE_LEVEL)
 static
 QUIC_STATUS
@@ -10796,25 +10697,18 @@ QuicConnAddObservedAddress(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && !Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsClient(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
     //
     // Some mechanism for telling the peer has to be in play, or a bound
-    // address is a declaration nothing can carry. This used to be the
-    // nat_traverse transport parameter, which #173 retired along with its
-    // frame; the two that remain are the ones that actually advertise:
-    // ALTERNATIVE_ADDRESS when the peer offered that parameter, and the older
-    // ADD_ADDRESS when it did not, which in practice means a client whose peer
-    // negotiated server migration.
+    // address is a declaration nothing can carry. One is left: the
+    // ALTERNATIVE_ADDRESS frame, which needs the parameter the client offers
+    // for it. The nat_traverse parameter went with its frame in #173 and the
+    // per-address ADD_ADDRESS in #256.
     //
-    // QuicConnAddBoundAddress picks between them at the end of this function,
-    // so the test here is simply "is either available".
-    //
-    if (!Connection->State.AlternativeAddressNegotiated &&
-        !Connection->State.ServerMigrationNegotiated) {
+    if (!Connection->State.AlternativeAddressNegotiated) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -10851,27 +10745,11 @@ QuicConnAddObservedAddress(
     Bound->SequenceNumberValid = TRUE;
 
     //
-    // One mechanism or the other, never both. With the extension negotiated
-    // the whole set goes out in a single ALTERNATIVE_ADDRESS frame, so the
-    // per-address ADD_ADDRESS frame would be a second, redundant advertisement
-    // of the same thing -- and the peer would have to reconcile two sets.
+    // The whole set goes out in a single ALTERNATIVE_ADDRESS frame, which the
+    // guard above has already established is available. The per-address
+    // ADD_ADDRESS that used to be the alternative was retired in #256.
     //
-    // The sequence number above is still assigned either way: the bound entry
-    // is matched by it on the ADD_ADDRESS retransmission path, and leaving it
-    // unset would make that lookup depend on which mechanism is in use.
-    //
-    //
-    // Server only. The draft makes ALTERNATIVE_ADDRESS a server-to-client
-    // frame, and a client has the flag set whenever it offered the parameter --
-    // so without the role test a client advertising its own bound address
-    // would send a frame the server is required to reject.
-    //
-    if (QuicConnIsServer(Connection) && Connection->State.AlternativeAddressNegotiated) {
-        QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_ALTERNATIVE_ADDRESS);
-    } else {
-        Bound->SendAddAddress = TRUE;
-        QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_ADD_ADDRESS);
-    }
+    QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_ALTERNATIVE_ADDRESS);
 
     return QUIC_STATUS_SUCCESS;
 }
@@ -10902,9 +10780,7 @@ QuicConnAddPath(
         goto Done;
     }
 
-    if ((QuicConnIsClient(Connection) && Connection->Settings.ServerMigrationEnabled) ||
-        (QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         Status = QUIC_STATUS_INVALID_STATE;
         goto Done;
     }
@@ -11075,8 +10951,7 @@ QuicConnActivatePath(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -11306,8 +11181,7 @@ QuicConnRemoveBoundAddress(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && !Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsClient(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -11354,18 +11228,13 @@ QuicConnRemoveBoundAddress(
             //
             Bound->WithdrawnAtAltSequenceNumber = Connection->AltAddrNextSequenceNumber;
             QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_ALTERNATIVE_ADDRESS);
-        } else if (Bound->SequenceNumberValid) {
-            //
-            // A sequence number means this entry was advertised by the older
-            // ADD_ADDRESS frame, which is only used when ALTERNATIVE_ADDRESS
-            // was not negotiated -- so withdrawing it by REMOVE_ADDRESS is
-            // right exactly when that is still true.
-            //
-            CXPLAT_DBG_ASSERT(!Connection->State.AlternativeAddressNegotiated);
-            Bound->SendRemoveAddress = TRUE;
-            Bound->Removing = TRUE;
-            QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_REMOVE_ADDRESS);
         } else {
+            //
+            // Nothing to withdraw. An entry with a sequence number but no way
+            // to announce its absence cannot arise since #256: the only
+            // mechanism left is the one above, and QuicConnAddObservedAddress
+            // refuses to assign a sequence number without it.
+            //
             CxPlatListEntryRemove(&Bound->Link);
             Connection->BoundAddressesCount--;
             CXPLAT_FREE(Bound, QUIC_POOL_BOUND_ADDRESS_LIST);
@@ -11447,8 +11316,7 @@ QuicConnRemovePath(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -11634,8 +11502,7 @@ QuicConnAddCandidateAddress(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -11938,8 +11805,7 @@ QuicConnRemoveCandidateAddress(
         return QUIC_STATUS_INVALID_STATE;
     }
 
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
+    if (QuicConnIsServer(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
 
@@ -11985,87 +11851,20 @@ QuicConnRemoveCandidateAddress(
     return QUIC_STATUS_SUCCESS;
 }
 
-// Processes an ADD_ADDRESS frame from the peer.
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
-QuicConnProcessAddAddress(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_ADD_ADDRESS_EX* Frame
-    )
-{
-    if (Connection->State.ClosedLocally) {
-        return QUIC_STATUS_INVALID_STATE;
-    }
-
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
-        return QUIC_STATUS_INVALID_STATE;
-    }
-
-    if (Connection->Settings.AddAddressMode == QUIC_ADD_ADDRESS_MANUAL) {
-        QUIC_CONNECTION_EVENT Event;
-        Event.Type = QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED;
-        Event.NOTIFY_REMOTE_ADDRESS_ADDED.Address = &Frame->Address;
-        Event.NOTIFY_REMOTE_ADDRESS_ADDED.SequenceNumber = Frame->SequenceNumber;
-        QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressAdded,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
-        (void)QuicConnIndicateEvent(Connection, &Event);
-        return QUIC_STATUS_SUCCESS;
-    }
-
-    QUIC_ADDR LocalAddress = {0};
-
-    //
-    // PEER, not RECONCILER. This is reached from the legacy ADD_ADDRESS frames,
-    // which produce no pair the candidate pair table can hold -- nothing
-    // records these remotes in AltAddrs. Labelling them RECONCILER -- which
-    // stage 2 of #157 did -- made them the one origin reconciliation is
-    // allowed to delete, so the next pass tore down a path this handler had
-    // just opened.
-    //
-    // NAT traversal used to arrive here too, for a local address taken from
-    // the configured candidates. As of #173 it comes through the reconciler
-    // with the rest, so what is left here is the fallback for a peer that
-    // never agreed to alternative_address.
-    //
-    QUIC_PATH_PARAM PathParam = { &LocalAddress, &Frame->Address };
-    QUIC_PATH* Path = NULL;
-    QUIC_STATUS Status =
-        QuicConnAddPath(Connection, &PathParam, QUIC_PATH_ORIGIN_PEER, &Path);
-    if (QUIC_FAILED(Status)) {
-        return Status;
-    }
-
-    //
-    // Remembered so REMOVE_ADDRESS can find this path again: that frame names
-    // an address by the sequence number ADD_ADDRESS gave it, and
-    // QuicConnProcessRemoveAddressOper matches on exactly this field.
-    //
-    // Set for every path this handler opens, where it used to be set only in
-    // the NAT-traversal branch -- so a path opened in any other mode could not
-    // be withdrawn by the frame that is supposed to withdraw it. #173 removed
-    // that branch, which would have left nothing setting it at all and the
-    // lookup matching nothing; setting it here is both what keeps the frame
-    // working and what it should always have been.
-    //
-    Path->RemoteAddressSequenceNumber = Frame->SequenceNumber;
-    Path->RemoteAddressSequenceNumberValid = TRUE;
-
-    if (QuicConnManagesPathsAutomatically(Connection) && Path->DestCid != NULL) {
-        QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
-    }
-
-    return QUIC_STATUS_SUCCESS;
-}
-
 //
-// Applies one address the peer has just started advertising, by handing it to
-// the same code the per-address ADD_ADDRESS frame uses. Synthesizing the frame
-// rather than refactoring that function is deliberate: the two drafts differ
-// in how an address arrives, not in what should happen to it, and sharing the
-// body keeps AUTO, MANUAL and NAT_TRAVERSAL behaving identically either way.
+// Reports one address the peer has just started advertising.
+//
+// Only MANUAL arrives here -- QuicConnWantsAddressReports gates the call --
+// so the report is the whole action: in that mode the application is the one
+// that opens paths. AUTO and NAT_TRAVERSAL record the address and leave the
+// pair it makes to the reconciler, which is why neither reaches this.
+//
+// The body was shared with the per-address ADD_ADDRESS frame until #256
+// retired it. What that frame did beyond the report went with it: opening a
+// QUIC_PATH_ORIGIN_PEER path for the address, and remembering the sequence
+// number so REMOVE_ADDRESS could find that path again. Neither has an
+// equivalent here, because nothing records those remotes in AltAddrs and so
+// the candidate pair table never held the pair.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 static
@@ -12076,11 +11875,33 @@ QuicConnAltAddrApplyAdded(
     _In_ QUIC_VAR_INT SequenceNumber
     )
 {
-    QUIC_ADD_ADDRESS_EX Added;
-    CxPlatZeroMemory(&Added, sizeof(Added));
-    Added.SequenceNumber = SequenceNumber;
-    Added.Address = *Address;
-    return QuicConnProcessAddAddress(Connection, &Added);
+    if (Connection->State.ClosedLocally) {
+        return QUIC_STATUS_INVALID_STATE;
+    }
+
+    //
+    // A server never receives ALTERNATIVE_ADDRESS -- QuicConnRecvFrames makes
+    // that a PROTOCOL_VIOLATION -- and only MANUAL asks for the report.
+    //
+    CXPLAT_DBG_ASSERT(QuicConnIsClient(Connection));
+    CXPLAT_DBG_ASSERT(QuicConnWantsAddressReports(Connection));
+
+    //
+    // Copied because the event hands the application a non-const pointer.
+    //
+    QUIC_ADDR Reported = *Address;
+
+    QUIC_CONNECTION_EVENT Event;
+    Event.Type = QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED;
+    Event.NOTIFY_REMOTE_ADDRESS_ADDED.Address = &Reported;
+    Event.NOTIFY_REMOTE_ADDRESS_ADDED.SequenceNumber = SequenceNumber;
+    QuicTraceLogConnVerbose(
+        IndicateNotifyRemoteAddressAdded,
+        Connection,
+        "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
+    (void)QuicConnIndicateEvent(Connection, &Event);
+
+    return QUIC_STATUS_SUCCESS;
 }
 
 //
@@ -12214,9 +12035,9 @@ QuicConnRebuildCandidatePairs(
     // open a path for and in MANUAL it may not.
     //
     // NAT_TRAVERSAL was excluded when stage 3 wrote this, on the grounds that
-    // it got its remotes from the older ADD_ADDRESS frames. Stage 5 puts the
-    // mode on the table, so excluding them left it with nothing but the
-    // current remote and therefore nothing to do.
+    // it got its remotes from the ADD_ADDRESS frames #256 has since retired.
+    // Stage 5 puts the mode on the table, so excluding them left it with
+    // nothing but the current remote and therefore nothing to do.
     //
     const uint8_t AltAddrCount =
         QuicConnWantsCandidateTable(Connection) ? Connection->AltAddrCount : 0;
@@ -13739,16 +13560,6 @@ QuicConnReconcilePaths(
         return;
     }
 
-    //
-    // And a client that handed path creation to the server has nothing to do
-    // here either -- the path APIs reject its calls in that state, so every
-    // pair in the table would fail one at a time.
-    //
-    if (Connection->Settings.ServerMigrationEnabled ||
-        Connection->State.ServerMigrationNegotiated) {
-        return;
-    }
-
     QuicConnRebuildCandidatePairs(Connection);
 
     if (Connection->State.ShutdownComplete ||
@@ -13956,16 +13767,18 @@ QuicConnProcessAlternativeAddress(
         // should give one up for it. Deciding per frame could not do that --
         // it saw one address at a time and whatever paths happened to exist.
         //
-        // MANUAL still goes through the ADD_ADDRESS machinery, which for that
-        // mode is only the event: the application is the one that opens paths.
+        // MANUAL reports the address and nothing else: the application is the
+        // one that opens paths in that mode.
         //
-        // NAT_TRAVERSAL used to as well, for the per-address sequence number
-        // PUNCH_ME_NOW needs. Stage 5 moves it onto the table instead, so the
-        // reconciler opens the path and punches. The older ADD_ADDRESS frames
-        // still work through their own handler; what stops here is
-        // synthesising one out of an ALTERNATIVE_ADDRESS entry, which would
-        // open a second path for a pair the table already covers. #173 is
-        // where the sequence number stops being needed at all.
+        // NAT_TRAVERSAL used to come through here too, for the per-address
+        // sequence number PUNCH_ME_NOW needed. Stage 5 moves it onto the table
+        // instead, so the reconciler opens the path and punches; #173 is where
+        // the sequence number stopped being needed at all.
+        //
+        // The sequence number above is still assigned, because it is what the
+        // two MANUAL events name an address by -- the draft this frame comes
+        // from has no per-address number of its own, and the API shape
+        // predates it.
         //
         if (QuicConnWantsAddressReports(Connection)) {
             const QUIC_STATUS Status =
@@ -14010,83 +13823,6 @@ QuicConnProcessAlternativeAddress(
     QuicConnQueueReconcile(Connection);
 
     return QUIC_STATUS_SUCCESS;
-}
-
-// Processes a REMOVE_ADDRESS frame from the peer.
-_IRQL_requires_max_(PASSIVE_LEVEL)
-QUIC_STATUS
-QuicConnProcessRemoveAddress(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_REMOVE_ADDRESS_EX* Frame
-    )
-{
-    if (Connection->State.ClosedLocally) {
-        return QUIC_STATUS_INVALID_STATE;
-    }
-
-    if ((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-        (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated)) {
-        return QUIC_STATUS_INVALID_STATE;
-    }
-
-    if (Connection->Settings.AddAddressMode == QUIC_ADD_ADDRESS_MANUAL) {
-        QUIC_CONNECTION_EVENT Event;
-        Event.Type = QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED;
-        Event.NOTIFY_REMOTE_ADDRESS_REMOVED.SequenceNumber = Frame->SequenceNumber;
-        QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressRemoved,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED");
-        (void)QuicConnIndicateEvent(Connection, &Event);
-        return QUIC_STATUS_SUCCESS;
-    }
-
-    QUIC_OPERATION* Oper;
-    if ((Oper = QuicConnAllocOperation(Connection, QUIC_OPER_TYPE_REMOVE_ADDRESS)) != NULL) {
-        Oper->REMOVE_ADDRESS.SequenceNumber = Frame->SequenceNumber;
-        QuicConnQueueOper(Connection, Oper);
-    } else {
-        QuicTraceEvent(
-            AllocFailure,
-            "Allocation of '%s' failed. (%llu bytes)",
-            "remove address operation",
-            0);
-        return QUIC_STATUS_OUT_OF_MEMORY;
-    }
-
-    return QUIC_STATUS_SUCCESS;
-}
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-void
-QuicConnProcessRemoveAddressOper(
-    _In_ QUIC_CONNECTION* Connection,
-    _In_ QUIC_VAR_INT SequenceNumber
-    )
-{
-    uint8_t RemovingPathIndex = Connection->Paths.Count;
-    for (uint8_t i = 0; i < Connection->Paths.Count; ++i) {
-        if (Connection->Paths.Paths[i].RemoteAddressSequenceNumberValid &&
-            Connection->Paths.Paths[i].RemoteAddressSequenceNumber == SequenceNumber) {
-            RemovingPathIndex = i;
-            break;
-        }
-    }
-
-    if (RemovingPathIndex == Connection->Paths.Count) {
-        return;
-    }
-    QUIC_ADDR LocalAddress = {0};
-    QUIC_PATH_PARAM PathParam = { &LocalAddress, &Connection->Paths.Paths[RemovingPathIndex].Route.RemoteAddress };
-    QUIC_STATUS Status = QuicConnRemovePath(Connection, &PathParam);
-    if (QUIC_FAILED(Status)) {
-        QuicTraceEvent(
-            ConnErrorStatus,
-            "[conn][%p] ERROR, %u, %s.",
-            Connection,
-            Status,
-            "Process REMOVE_ADDRESS frame");
-    }
 }
 
 //
@@ -16405,11 +16141,6 @@ QuicConnApplyNewSettings(
                 QUIC_CONN_SEND_FLAG_OBSERVED_ADDRESS);
         }
 
-        if (QuicConnIsServer(Connection) && Connection->Settings.ServerMigrationEnabled) {
-            Connection->State.ServerMigrationNegotiated =
-                !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_SERVER_MIGRATION);
-        }
-
         if (QuicConnIsServer(Connection) && QuicConnMultipathUsable(Connection)) {
             Connection->State.MultipathNegotiated =
                 !!(Connection->PeerTransportParams.Flags & QUIC_TP_FLAG_INITIAL_MAX_PATH_ID);
@@ -16905,10 +16636,6 @@ QuicConnDrainOperations(
             }
             QuicConnProcessRouteCompletion(
                 Connection, Oper->ROUTE.PhysicalAddress, Oper->ROUTE.PathId, Oper->ROUTE.Succeeded);
-            break;
-
-        case QUIC_OPER_TYPE_REMOVE_ADDRESS:
-            QuicConnProcessRemoveAddressOper(Connection, Oper->REMOVE_ADDRESS.SequenceNumber);
             break;
 
         case QUIC_OPER_TYPE_RECONCILE_PATHS:

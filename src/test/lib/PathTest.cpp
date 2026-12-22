@@ -919,306 +919,6 @@ QuicTestAddressDiscovery(
     delete ClientContext;
 }
 
-void
-QuicTestServerProbePath(
-    const ProbePathArgs& Params
-    )
-{
-    PathTestContext ClientContext;
-    PathTestClientContext ServerContext;
-    MsQuicRegistration Registration(true);
-    TEST_TRUE(Registration.IsValid());
-
-    MsQuicSettings Settings;
-    Settings.SetServerMigrationEnabled(TRUE);
-    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
-    TEST_TRUE(ServerConfiguration.IsValid());
-
-    MsQuicCredentialConfig ClientCredConfig;
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
-    TEST_TRUE(ClientConfiguration.IsValid());
-
-    if (Params.DeferConnIDGen) {
-        BOOLEAN DisableConnIdGeneration = TRUE;
-        TEST_QUIC_SUCCEEDED(
-            ClientConfiguration.SetParam(
-                QUIC_PARAM_CONFIGURATION_CONN_ID_GENERATION_DISABLED,
-                sizeof(DisableConnIdGeneration),
-                &DisableConnIdGeneration));
-    }
-
-    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, PathTestClientContext::ConnCallback, &ServerContext);
-    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
-    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Params.Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
-    QuicAddr ServerLocalAddr(QuicAddrFamily);
-    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
-    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
-
-    MsQuicConnection Connection(Registration, CleanUpManual, PathTestContext::ConnCallback, &ClientContext);
-    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
-    Connection.SetShareUdpBinding();
-
-    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
-    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-    TEST_TRUE(ServerContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-    TEST_NOT_EQUAL(nullptr, ServerContext.Connection);
-
-    //
-    // Wait for handshake confirmation.
-    //
-    CxPlatSleep(100);
-
-    QuicAddr SecondLocalAddr;
-    TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(SecondLocalAddr));
-    SecondLocalAddr.SetEphemeralPort();
-    QuicAddr SecondRemoteAddr;
-    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(SecondRemoteAddr));
-    SecondRemoteAddr.SetEphemeralPort();
-    PathProbeHelper *ProbeHelper = new(std::nothrow) PathProbeHelper(SecondLocalAddr.GetPort(), Params.DropPacketCount, Params.DropPacketCount);
-
-    QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
-    uint32_t Try = 0;
-    do {
-        Status = Connection.SetParam(
-            QUIC_PARAM_CONN_ADD_BOUND_ADDRESS,
-            sizeof(SecondRemoteAddr.SockAddr),
-            &SecondRemoteAddr.SockAddr);
-
-        if (QUIC_FAILED(Status)) {
-            SecondRemoteAddr.SetEphemeralPort();
-        }
-    } while (QUIC_FAILED(Status) && ++Try <= 3);
-    TEST_EQUAL(Status, QUIC_STATUS_SUCCESS);
-
-    Try = 0;
-    do {
-        QUIC_PATH_PARAM PathParam = { &SecondLocalAddr.SockAddr, &SecondRemoteAddr.SockAddr };
-        Status = ServerContext.Connection->SetParam(
-            QUIC_PARAM_CONN_ADD_PATH,
-            sizeof(PathParam),
-            &PathParam);
-
-        if (QUIC_FAILED(Status)) {
-            delete ProbeHelper;
-            SecondLocalAddr.SetEphemeralPort();
-            ProbeHelper = new(std::nothrow) PathProbeHelper(SecondLocalAddr.GetPort(), Params.DropPacketCount, Params.DropPacketCount);
-        }
-    } while (QUIC_FAILED(Status) && ++Try <= 3);
-    TEST_EQUAL(Status, QUIC_STATUS_SUCCESS);
-
-    if (Params.DeferConnIDGen) {
-        BOOLEAN ReplaceExistingCids = FALSE;
-        TEST_QUIC_SUCCEEDED(Connection.SetParam(QUIC_PARAM_CONN_GENERATE_CONN_ID, sizeof(ReplaceExistingCids), &ReplaceExistingCids));
-    }
-    
-    TEST_TRUE(ProbeHelper->ServerReceiveProbeEvent.WaitTimeout(TestWaitTimeout * 10));
-    TEST_TRUE(ProbeHelper->ClientReceiveProbeEvent.WaitTimeout(TestWaitTimeout * 10));
-    delete ProbeHelper;
-}
-
-void
-QuicTestServerMigration(
-    const MigrationArgs& Params
-    )
-{
-    PathTestContext ClientContext;
-    PathTestClientContext ServerContext;
-    MsQuicRegistration Registration(true);
-    TEST_TRUE(Registration.IsValid());
-
-    MsQuicSettings Settings;
-    Settings.SetServerMigrationEnabled(TRUE);
-    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
-    TEST_TRUE(ServerConfiguration.IsValid());
-
-    MsQuicCredentialConfig ClientCredConfig;
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
-    TEST_TRUE(ClientConfiguration.IsValid());
-
-    MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, PathTestClientContext::ConnCallback, &ServerContext);
-    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
-    QUIC_ADDRESS_FAMILY QuicAddrFamily = (Params.Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
-    QuicAddr ServerLocalAddr(QuicAddrFamily);
-    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
-    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
-
-    MsQuicConnection Connection(Registration, MsQuicCleanUpMode::CleanUpManual, PathTestContext::ConnCallback, &ClientContext);
-    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
-    Connection.SetShareUdpBinding();
-
-    Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(25));
-
-    TEST_QUIC_SUCCEEDED(Connection.Start(ClientConfiguration, ServerLocalAddr.GetFamily(), QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()), ServerLocalAddr.GetPort()));
-    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-    TEST_TRUE(ServerContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
-    TEST_NOT_EQUAL(nullptr, ServerContext.Connection);
-
-    //
-    // Wait for handshake confirmation.
-    //
-    CxPlatSleep(100);
-
-    QuicAddr SecondAddr;
-    QuicAddr PairAddr;
-    QUIC_PATH_PARAM PathParam = { 0 };
-    if (Params.AddressType == NewLocalAddress) {
-        TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(SecondAddr));
-        SecondAddr.SetEphemeralPort();
-        TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(PairAddr));
-    } else if (Params.AddressType == NewRemoteAddress) {
-        TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(SecondAddr));
-        SecondAddr.SetEphemeralPort();
-        TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(PairAddr));
-    } else {
-        TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(SecondAddr));
-        SecondAddr.SetEphemeralPort();
-        TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(PairAddr));
-        PairAddr.SetEphemeralPort();
-    }
-
-    if (Params.Type == MigrateWithProbe || Params.Type == DeleteAndMigrate) {
-        QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
-        PathProbeHelper* ProbeHelper = new(std::nothrow) PathProbeHelper(SecondAddr.GetPort(), 0, 0, Params.AddressType == NewRemoteAddress);
-        int Try = 0;
-
-        if (Params.AddressType == NewLocalAddress) {
-            Status = Connection.SetParam(
-                QUIC_PARAM_CONN_ADD_BOUND_ADDRESS,
-                sizeof(PairAddr.SockAddr),
-                &PairAddr.SockAddr);
-#if defined(_WIN32)
-            TEST_TRUE(QUIC_FAILED(Status));
-            delete ProbeHelper;
-            return;
-#endif
-        } else {
-            do {
-                Status = Connection.SetParam(
-                    QUIC_PARAM_CONN_ADD_BOUND_ADDRESS,
-                    sizeof(SecondAddr.SockAddr),
-                    &SecondAddr.SockAddr);
-                if (QUIC_FAILED(Status)) {
-                    delete ProbeHelper;
-                    SecondAddr.SetEphemeralPort();
-                    ProbeHelper = new(std::nothrow) PathProbeHelper(SecondAddr.GetPort(), 0, 0, Params.AddressType == NewRemoteAddress);
-                }
-            } while (QUIC_FAILED(Status) && ++Try <= 3);
-        }
-        TEST_QUIC_SUCCEEDED(Status);
-        if (Params.AddressType == NewRemoteAddress) {
-            PathParam = { &PairAddr.SockAddr, &SecondAddr.SockAddr };
-            Status = ServerContext.Connection->SetParam(
-                QUIC_PARAM_CONN_ADD_PATH,
-                sizeof(PathParam),
-                &PathParam);
-            TEST_TRUE(QUIC_FAILED(Status));
-            delete ProbeHelper;
-            return;
-        } else {
-            if (Params.AddressType == NewLocalAddress) {
-                PathParam = { &SecondAddr.SockAddr, &PairAddr.SockAddr };
-            } else {
-                PathParam = { &PairAddr.SockAddr, &SecondAddr.SockAddr };
-            }
-            Try = 0;
-            do {
-                Status = ServerContext.Connection->SetParam(
-                    QUIC_PARAM_CONN_ADD_PATH,
-                    sizeof(PathParam),
-                    &PathParam);
-                if (QUIC_FAILED(Status)) {
-                    PairAddr.SetEphemeralPort();
-                }
-            } while (QUIC_FAILED(Status) && ++Try <= 3);
-        }
-
-        TEST_TRUE(ProbeHelper->ServerReceiveProbeEvent.WaitTimeout(TestWaitTimeout));
-        TEST_TRUE(ProbeHelper->ClientReceiveProbeEvent.WaitTimeout(TestWaitTimeout));
-        delete ProbeHelper;
-
-        if (Params.Type == MigrateWithProbe) {
-            TEST_QUIC_SUCCEEDED(
-                ServerContext.Connection->SetParam(
-                    QUIC_PARAM_CONN_ACTIVATE_PATH,
-                    sizeof(PathParam),
-                    &PathParam));
-        } else {
-            QuicAddr FirstServerLocalAddr, FirstClientLocalAddr;
-            TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(FirstServerLocalAddr));
-            TEST_QUIC_SUCCEEDED(ServerContext.Connection->GetLocalAddr(FirstClientLocalAddr));
-            PathParam = { &FirstClientLocalAddr.SockAddr, &FirstServerLocalAddr.SockAddr };
-            TEST_QUIC_SUCCEEDED(
-                ServerContext.Connection->SetParam(
-                    QUIC_PARAM_CONN_REMOVE_PATH,
-                    sizeof(PathParam),
-                    &PathParam));
-        }
-    } else {
-        QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
-        int Try = 0;
-        if (Params.AddressType == NewLocalAddress) {
-            Status = Connection.SetParam(
-                QUIC_PARAM_CONN_ADD_BOUND_ADDRESS,
-                sizeof(PairAddr.SockAddr),
-                &PairAddr.SockAddr);
-#if defined(_WIN32)
-            TEST_TRUE(QUIC_FAILED(Status));
-            return;
-#endif
-        } else {
-            do {
-                Status = Connection.SetParam(
-                    QUIC_PARAM_CONN_ADD_BOUND_ADDRESS,
-                    sizeof(SecondAddr.SockAddr),
-                    &SecondAddr.SockAddr);
-                if (QUIC_FAILED(Status)) {
-                    SecondAddr.SetEphemeralPort();
-                }
-            } while (QUIC_FAILED(Status) && ++Try <= 3);
-        }
-        TEST_QUIC_SUCCEEDED(Status);
-        if (Params.AddressType == NewRemoteAddress) {
-            PathParam = { &PairAddr.SockAddr, &SecondAddr.SockAddr };
-            Status = ServerContext.Connection->SetParam(
-                QUIC_PARAM_CONN_ACTIVATE_PATH,
-                sizeof(PathParam),
-                &PathParam);
-            TEST_TRUE(QUIC_FAILED(Status));
-            return;
-        } else {
-            if (Params.AddressType == NewLocalAddress) {
-                PathParam = { &SecondAddr.SockAddr, &PairAddr.SockAddr };
-            } else {
-                PathParam = { &PairAddr.SockAddr, &SecondAddr.SockAddr };
-            }
-            Try = 0;
-            do {
-                Status = ServerContext.Connection->SetParam(
-                    QUIC_PARAM_CONN_ACTIVATE_PATH,
-                    sizeof(PathParam),
-                    &PathParam);
-                if (QUIC_FAILED(Status)) {
-                    PairAddr.SetEphemeralPort();
-                }
-            } while (QUIC_FAILED(Status) && ++Try <= 3);
-        }
-    }
-
-    TEST_TRUE(ClientContext.PeerAddrChangedEvent.WaitTimeout(1500));
-    QuicAddr ServerNewRemoteAddr, ServerNewLocalAddr;
-    TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(ServerNewRemoteAddr));
-    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(ServerNewLocalAddr));
-    if (Params.AddressType == NewLocalAddress) {
-        TEST_TRUE(QuicAddrCompare(&SecondAddr.SockAddr, &ServerNewRemoteAddr.SockAddr));
-    } else { // Params.AddressType == NewBothAddresses
-        TEST_TRUE(QuicAddrCompare(&SecondAddr.SockAddr, &ServerNewLocalAddr.SockAddr));
-        TEST_TRUE(QuicAddrCompare(&PairAddr.SockAddr, &ServerNewRemoteAddr.SockAddr));
-    }
-    Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(0));
-    TEST_TRUE(ServerContext.StreamCountEvent.WaitTimeout(1500));
-}
-
-
 //
 // A client that enables multipath but leaves its binding unshared -- the
 // default -- has a zero-length source connection ID, and a multipath peer is
@@ -3327,10 +3027,10 @@ QuicTestMultipathPathsAreMeasured(
 //
 // A real, routable address of this host, or false if it has none.
 //
-// Needed because the frame writer skips loopback observed addresses, exactly as
-// the ADD_ADDRESS writer does: advertising 127.0.0.1 to a peer is meaningless,
-// so a loopback-only host cannot exercise the advertisement at all. The peer
-// here is on the same host, so any real interface address it binds is reachable.
+// Needed because the frame writer skips loopback observed addresses:
+// advertising 127.0.0.1 to a peer is meaningless, so a loopback-only host
+// cannot exercise the advertisement at all. The peer here is on the same host,
+// so any real interface address it binds is reachable.
 //
 static bool
 AltServerAddressHostAddress(
@@ -5517,19 +5217,19 @@ QuicTestModeManual(
 }
 
 //
-// Stage 5 of #157: NAT_TRAVERSAL stays on the older ADD_ADDRESS mechanism, so
-// an advertised address does nothing on its own.
+// Stage 5 of #157, as it stood when NAT_TRAVERSAL was still a mechanism of its
+// own: an advertised address did nothing on its own in that mode.
 //
-// Not the test this was meant to be, and the reason is worth stating. #163
+// Not the test this was meant to be, and the reason is worth keeping. #163
 // tables NAT_TRAVERSAL as "table built, but a pair produces no path unless a
 // candidate is configured". That code is here -- the candidate requirement and
-// the punch-before-probe are in QuicConnReconcileCreatePaths -- but it cannot
-// be reached yet: a NAT_TRAVERSAL client deliberately does not offer the
-// alternative_address transport parameter, because PUNCH_ME_NOW names the
-// server's address by a per-address sequence number that only the older
-// ADD_ADDRESS frames carry. So the table's remote set is just the current
-// path's, and with one path per remote outside multipath there is no pair to
-// create anything for.
+// the punch-before-probe are in QuicConnReconcileCreatePaths -- but at the
+// time it could not be reached: a NAT_TRAVERSAL client deliberately did not
+// offer the alternative_address transport parameter, because PUNCH_ME_NOW
+// named the server's address by a per-address sequence number that only the
+// ADD_ADDRESS frames carried. #173 moved the mode onto the table and #256
+// retired those frames; QuicTestModeNatTraversal below is where the
+// behaviour is asserted now.
 #if DEBUG
 //
 // The punch counters for one connection. Debug-only for the reason msquicp.h

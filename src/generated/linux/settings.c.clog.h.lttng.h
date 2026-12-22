@@ -875,22 +875,6 @@ TRACEPOINT_EVENT(CLOG_SETTINGS_C, SettingPathValidatedEventEnabled,
 
 
 /*----------------------------------------------------------
-// Decoder Ring for SettingServerMigrationEnabled
-// [sett] ServerMigrationEnabled = %hhu
-// QuicTraceLogVerbose(SettingServerMigrationEnabled,      "[sett] ServerMigrationEnabled = %hhu", Settings->ServerMigrationEnabled);
-// arg2 = arg2 = Settings->ServerMigrationEnabled = arg2
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_SETTINGS_C, SettingServerMigrationEnabled,
-    TP_ARGS(
-        unsigned char, arg2), 
-    TP_FIELDS(
-        ctf_integer(unsigned char, arg2, arg2)
-    )
-)
-
-
-
-/*----------------------------------------------------------
 // Decoder Ring for SettingAddAddress
 // [sett] AddAddressMode         = %hhu
 // QuicTraceLogVerbose(SettingAddAddress,                  "[sett] AddAddressMode         = %hhu", Settings->AddAddressMode);

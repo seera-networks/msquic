@@ -633,7 +633,6 @@ CXPLAT_STATIC_ASSERT(
 //
 // The default settings for permitting server migration.
 //
-#define QUIC_DEFAULT_SERVER_MIGRATION_ENABLED        FALSE
 
 //
 // The concurrency limit for NAT traverse attempts.
@@ -754,7 +753,7 @@ CXPLAT_STATIC_ASSERT(
 #define QUIC_TP_FLAG_TIMESTAMP_SEND_ENABLED                 0x02000000
 #define QUIC_TP_FLAG_TIMESTAMP_SHIFT                        24
 #define QUIC_TP_FLAG_OBSERVED_ADDRESS                       0x04000000
-#define QUIC_TP_FLAG_SERVER_MIGRATION                       0x08000000
+/* 0x08000000 was SERVER_MIGRATION, retired with the extension in #256 */
 #define QUIC_TP_FLAG_INITIAL_MAX_PATH_ID                    0x20000000
 //
 // The bit seera-main deliberately skips for this branch, which is why this
@@ -849,7 +848,6 @@ CXPLAT_STATIC_ASSERT(
 #define QUIC_SETTING_NET_STATS_EVENT_ENABLED        "NetStatsEventEnabled"
 #define QUIC_SETTING_PATH_VALIDATED_EVENT_ENABLED   "PathValidatedEventEnabled"
 #define QUIC_SETTING_STREAM_MULTI_RECEIVE_ENABLED   "StreamMultiReceiveEnabled"
-#define QUIC_SETTING_SERVER_MIGRATION_ENABLED       "ServerMigrationEnabled"
 #define QUIC_SETTING_ADD_ADDRESS_MODE               "AddAddressMode"
 #define QUIC_SETTING_LOCAL_ADDRESS_CHANGE_MODE      "LocalAddressChangeMode"
 #define QUIC_SETTING_AUTO_MIGRATION_HOLD_DOWN_MS    "AutoMigrationHoldDownMs"

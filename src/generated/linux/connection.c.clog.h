@@ -401,11 +401,11 @@ tracepoint(CLOG_CONNECTION_C, AutoRemoveOldRoutePathFailed , arg1, arg3);\
 
 /*----------------------------------------------------------
 // Decoder Ring for AutoMigrationUnavailableMode
-// [conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated
+// [conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing on a server
 // QuicTraceLogConnWarning(
                 AutoMigrationUnavailableMode,
                 Connection,
-                "QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated");
+                "QUIC_ADD_ADDRESS_AUTO does nothing on a server");
 // arg1 = arg1 = Connection = arg1
 ----------------------------------------------------------*/
 #ifndef _clog_3_ARGS_TRACE_AutoMigrationUnavailableMode
@@ -2284,9 +2284,9 @@ tracepoint(CLOG_CONNECTION_C, UdpRecvDeferred , arg1, arg3);\
 // Decoder Ring for IndicateNotifyRemoteAddressAdded
 // [conn][%p] Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED
 // QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressAdded,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
+        IndicateNotifyRemoteAddressAdded,
+        Connection,
+        "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
 // arg1 = arg1 = Connection = arg1
 ----------------------------------------------------------*/
 #ifndef _clog_3_ARGS_TRACE_IndicateNotifyRemoteAddressAdded
@@ -2454,24 +2454,6 @@ tracepoint(CLOG_CONNECTION_C, AlternativeAddressStale , arg1, arg3, arg4);\
 #ifndef _clog_3_ARGS_TRACE_IndicateNotifyRemoteAddressRemovedAlt
 #define _clog_3_ARGS_TRACE_IndicateNotifyRemoteAddressRemovedAlt(uniqueId, arg1, encoded_arg_string)\
 tracepoint(CLOG_CONNECTION_C, IndicateNotifyRemoteAddressRemovedAlt , arg1);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for IndicateNotifyRemoteAddressRemoved
-// [conn][%p] Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED
-// QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressRemoved,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED");
-// arg1 = arg1 = Connection = arg1
-----------------------------------------------------------*/
-#ifndef _clog_3_ARGS_TRACE_IndicateNotifyRemoteAddressRemoved
-#define _clog_3_ARGS_TRACE_IndicateNotifyRemoteAddressRemoved(uniqueId, arg1, encoded_arg_string)\
-tracepoint(CLOG_CONNECTION_C, IndicateNotifyRemoteAddressRemoved , arg1);\
 
 #endif
 

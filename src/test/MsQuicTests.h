@@ -219,10 +219,6 @@ QuicTestLocalAddressChangeAutoOffline(
     );
 
 void
-QuicTestLocalAddressChangeAutoServerMigration(
-    );
-
-void
 QuicTestAlternativeServerAddress(
     );
 
@@ -812,16 +808,6 @@ QuicTestMigration_WithShareBinding(
 void
 QuicTestAddressDiscovery(
     const FamilyArgs& Params
-    );
-
-void
-QuicTestServerProbePath(
-    const ProbePathArgs& Params
-    );
-
-void
-QuicTestServerMigration(
-    const MigrationArgs& Params
     );
 
 void

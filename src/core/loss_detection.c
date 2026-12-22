@@ -856,41 +856,6 @@ QuicLossDetectionOnPacketAcknowledged(
             break;
         }
 
-        case QUIC_FRAME_REMOVE_ADDRESS: {
-#pragma warning(push)
-#pragma warning(disable:6001) // Using uninitialized memory
-            QUIC_BOUND_ADDRESS_LIST_ENTRY* Bound = NULL;
-            for (CXPLAT_LIST_ENTRY* Entry = Connection->BoundAddresses.Flink;
-                    Entry != &Connection->BoundAddresses;
-                    Entry = Entry->Flink) {
-                QUIC_BOUND_ADDRESS_LIST_ENTRY* Current =
-                    CXPLAT_CONTAINING_RECORD(
-                        Entry,
-                        QUIC_BOUND_ADDRESS_LIST_ENTRY,
-                        Link);
-
-                if (Current->SequenceNumberValid &&
-                    Current->SequenceNumber == Packet->Frames[i].REMOVE_ADDRESS.Sequence) {
-                    Bound = Current;
-                    break;
-                }
-            }
-#pragma warning(pop)
-            if (Bound != NULL) {
-                QuicTraceEvent(
-                    ConnObservedAddrRemoved,
-                    "[conn][%p] Removed Observed IP: %!ADDR! for Bound IP: %!ADDR!",
-                    Connection,
-                    CASTED_CLOG_BYTEARRAY(sizeof(Bound->ObservedAddress), &Bound->ObservedAddress),
-                    CASTED_CLOG_BYTEARRAY(sizeof(Bound->Address), &Bound->Address));
-
-                CxPlatListEntryRemove(&Bound->Link);
-                Connection->BoundAddressesCount--;
-                CXPLAT_FREE(Bound, QUIC_POOL_BOUND_ADDRESS_LIST);
-            }
-            break;
-        }
-
         case QUIC_FRAME_HANDSHAKE_DONE:
             QuicCryptoHandshakeConfirmed(&Connection->Crypto, TRUE);
             break;
@@ -1315,33 +1280,6 @@ QuicLossDetectionRetransmitFrames(
             }
             break;
 
-        case QUIC_FRAME_ADD_ADDRESS_V4:
-        case QUIC_FRAME_ADD_ADDRESS_V6: {
-            QUIC_BOUND_ADDRESS_LIST_ENTRY* Bound = NULL;
-            for (CXPLAT_LIST_ENTRY* Entry = Connection->BoundAddresses.Flink;
-                    Entry != &Connection->BoundAddresses;
-                    Entry = Entry->Flink) {
-                Bound =
-                    CXPLAT_CONTAINING_RECORD(
-                        Entry,
-                        QUIC_BOUND_ADDRESS_LIST_ENTRY,
-                        Link);
-                if (Bound->SequenceNumberValid &&
-                    Bound->SequenceNumber == Packet->Frames[i].ADD_ADDRESS.Sequence) {
-                    break;
-                }
-                Bound = NULL;
-            }
-            if (Bound != NULL) {
-                Bound->SendAddAddress = TRUE;
-                NewDataQueued |=
-                    QuicSendSetSendFlag(
-                        &Connection->Send,
-                        QUIC_CONN_SEND_FLAG_ADD_ADDRESS);
-            }
-            break;
-        }
-
         case QUIC_FRAME_ALTERNATIVE_ADDRESS:
             //
             // Nothing to look up. The frame carries the whole advertised set,
@@ -1355,33 +1293,6 @@ QuicLossDetectionRetransmitFrames(
                     &Connection->Send,
                     QUIC_CONN_SEND_FLAG_ALTERNATIVE_ADDRESS);
             break;
-
-        case QUIC_FRAME_REMOVE_ADDRESS: {
-            QUIC_BOUND_ADDRESS_LIST_ENTRY* Bound = NULL;
-            for (CXPLAT_LIST_ENTRY* Entry = Connection->BoundAddresses.Flink;
-                    Entry != &Connection->BoundAddresses;
-                    Entry = Entry->Flink) {
-                Bound =
-                    CXPLAT_CONTAINING_RECORD(
-                        Entry,
-                        QUIC_BOUND_ADDRESS_LIST_ENTRY,
-                        Link);
-                if (Bound->SequenceNumberValid &&
-                    Bound->SequenceNumber == Packet->Frames[i].REMOVE_ADDRESS.Sequence) {
-                    break;
-                }
-                Bound = NULL;
-            }
-            if (Bound != NULL) {
-                CXPLAT_DBG_ASSERT(Bound->Removing);
-                Bound->SendRemoveAddress = TRUE;
-                NewDataQueued |=
-                    QuicSendSetSendFlag(
-                        &Connection->Send,
-                        QUIC_CONN_SEND_FLAG_REMOVE_ADDRESS);
-            }
-            break;
-        }
 
         case QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V4:
         case QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V6: {

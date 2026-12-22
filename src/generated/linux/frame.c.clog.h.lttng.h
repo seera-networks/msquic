@@ -2161,68 +2161,6 @@ TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogObservedAddress,
 
 
 /*----------------------------------------------------------
-// Decoder Ring for FrameLogAddAddressInvalid
-// [%c][%cX][%llu]   ADD_ADDRESS [Invalid]
-// QuicTraceLogVerbose(
-            FrameLogAddAddressInvalid,
-            "[%c][%cX][%llu]   ADD_ADDRESS [Invalid]",
-            PtkConnPre(Connection),
-            PktRxPre(Rx),
-            PacketNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogAddAddressInvalid,
-    TP_ARGS(
-        unsigned char, arg2,
-        unsigned char, arg3,
-        unsigned long long, arg4), 
-    TP_FIELDS(
-        ctf_integer(unsigned char, arg2, arg2)
-        ctf_integer(unsigned char, arg3, arg3)
-        ctf_integer(uint64_t, arg4, arg4)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogAddAddress
-// [%c][%cX][%llu]   ADD_ADDRESS %llu %s
-// QuicTraceLogVerbose(
-        FrameLogAddAddress,
-        "[%c][%cX][%llu]   ADD_ADDRESS %llu %s",
-        PtkConnPre(Connection),
-        PktRxPre(Rx),
-        PacketNumber,
-        Frame.SequenceNumber,
-        AddedAddrStr.Address);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-// arg5 = arg5 = Frame.SequenceNumber = arg5
-// arg6 = arg6 = AddedAddrStr.Address = arg6
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogAddAddress,
-    TP_ARGS(
-        unsigned char, arg2,
-        unsigned char, arg3,
-        unsigned long long, arg4,
-        unsigned long long, arg5,
-        const char *, arg6), 
-    TP_FIELDS(
-        ctf_integer(unsigned char, arg2, arg2)
-        ctf_integer(unsigned char, arg3, arg3)
-        ctf_integer(uint64_t, arg4, arg4)
-        ctf_integer(uint64_t, arg5, arg5)
-        ctf_string(arg6, arg6)
-    )
-)
-
-
-
-/*----------------------------------------------------------
 // Decoder Ring for FrameLogAlternativeAddressInvalid
 // [%c][%cX][%llu]   ALTERNATIVE_ADDRESS [Invalid]
 // QuicTraceLogVerbose(
@@ -2380,64 +2318,6 @@ TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogStatelessPunchMeNow,
         ctf_integer(uint64_t, arg4, arg4)
         ctf_string(arg5, arg5)
         ctf_string(arg6, arg6)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogRemoveAddressInvalid
-// [%c][%cX][%llu]   REMOVE_ADDRESS [Invalid]
-// QuicTraceLogVerbose(
-            FrameLogRemoveAddressInvalid,
-            "[%c][%cX][%llu]   REMOVE_ADDRESS [Invalid]",
-            PtkConnPre(Connection),
-            PktRxPre(Rx),
-            PacketNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogRemoveAddressInvalid,
-    TP_ARGS(
-        unsigned char, arg2,
-        unsigned char, arg3,
-        unsigned long long, arg4), 
-    TP_FIELDS(
-        ctf_integer(unsigned char, arg2, arg2)
-        ctf_integer(unsigned char, arg3, arg3)
-        ctf_integer(uint64_t, arg4, arg4)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogRemoveAddress
-// [%c][%cX][%llu]   REMOVE_ADDRESS %llu
-// QuicTraceLogVerbose(
-        FrameLogRemoveAddress,
-        "[%c][%cX][%llu]   REMOVE_ADDRESS %llu",
-        PtkConnPre(Connection),
-        PktRxPre(Rx),
-        PacketNumber,
-        Frame.SequenceNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-// arg5 = arg5 = Frame.SequenceNumber = arg5
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_FRAME_C, FrameLogRemoveAddress,
-    TP_ARGS(
-        unsigned char, arg2,
-        unsigned char, arg3,
-        unsigned long long, arg4,
-        unsigned long long, arg5), 
-    TP_FIELDS(
-        ctf_integer(unsigned char, arg2, arg2)
-        ctf_integer(unsigned char, arg3, arg3)
-        ctf_integer(uint64_t, arg4, arg4)
-        ctf_integer(uint64_t, arg5, arg5)
     )
 )
 

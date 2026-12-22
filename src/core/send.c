@@ -1044,10 +1044,11 @@ QuicSendWriteFrames(
 
             //
             // One frame carrying the server's whole advertised set, per
-            // draft-munizaga-quic-alternative-server-address. Unlike
-            // ADD_ADDRESS below there is nothing per-address to track: a newer
-            // frame replaces the older set outright, so the only thing that
-            // can be stale is the frame itself.
+            // draft-munizaga-quic-alternative-server-address. Nothing
+            // per-address is tracked: a newer frame replaces the older set
+            // outright, so the only thing that can be stale is the frame
+            // itself. The per-address ADD_ADDRESS this once stood next to was
+            // retired in #256.
             //
             QUIC_ALTERNATIVE_ADDRESS_EX Frame;
             CxPlatZeroMemory(&Frame, sizeof(Frame));
@@ -1131,114 +1132,6 @@ QuicSendWriteFrames(
                 }
             } else {
                 RanOutOfRoom = TRUE;
-            }
-
-            if (Builder->Metadata->FrameCount == QUIC_MAX_FRAMES_PER_PACKET) {
-                return TRUE;
-            }
-        }
-
-        if (!QuicConnIsQMux(Connection) &&
-            (Send->SendFlags & QUIC_CONN_SEND_FLAG_ADD_ADDRESS)) {
-
-            CXPLAT_LIST_ENTRY* Entry;
-            for (Entry = Connection->BoundAddresses.Flink;
-                    Entry != &Connection->BoundAddresses;
-                    Entry = Entry->Flink) {
-                QUIC_BOUND_ADDRESS_LIST_ENTRY* Bound =
-                    CXPLAT_CONTAINING_RECORD(
-                        Entry,
-                        QUIC_BOUND_ADDRESS_LIST_ENTRY,
-                        Link);
-
-                if (!Bound->SendAddAddress) {
-                    continue;
-                }
-                CXPLAT_DBG_ASSERT(Bound->ObservedAddressSet);
-                if (IS_LOOPBACK(Bound->ObservedAddress)) {
-                    //
-                    // Don't send ADD_ADDRESS frames for loopback addresses.
-                    //
-                    Bound->SendAddAddress = FALSE;
-                    continue;
-                }
-                QUIC_ADD_ADDRESS_EX Frame = { 0 };
-                Frame.SequenceNumber = Bound->SequenceNumber;
-                Frame.Address = Bound->ObservedAddress;
-
-                if (QuicAddAddressFrameEncode(
-                        &Frame,
-                        &Builder->DatagramLength,
-                        AvailableBufferLength,
-                        Builder->Datagram->Buffer)) {
-
-                    Bound->SendAddAddress = FALSE;
-                    Builder->Metadata->Frames[
-                        Builder->Metadata->FrameCount].ADD_ADDRESS.Sequence =
-                            Bound->SequenceNumber;
-                    if (QuicPacketBuilderAddFrame(
-                            Builder,
-                            QuicAddrGetFamily(&Bound->ObservedAddress) == QUIC_ADDRESS_FAMILY_INET ?
-                                QUIC_FRAME_ADD_ADDRESS_V4 : QUIC_FRAME_ADD_ADDRESS_V6,
-                            TRUE)) {
-                        return TRUE;
-                    }
-                } else {
-                    RanOutOfRoom = TRUE;
-                    break;
-                }
-            }
-
-            if (Entry == &Connection->BoundAddresses) {
-                Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_ADD_ADDRESS;
-            }
-
-            if (Builder->Metadata->FrameCount == QUIC_MAX_FRAMES_PER_PACKET) {
-                return TRUE;
-            }
-        }
-
-        if (!QuicConnIsQMux(Connection) &&
-            (Send->SendFlags & QUIC_CONN_SEND_FLAG_REMOVE_ADDRESS)) {
-
-            CXPLAT_LIST_ENTRY* Entry;
-            for (Entry = Connection->BoundAddresses.Flink;
-                    Entry != &Connection->BoundAddresses;
-                    Entry = Entry->Flink) {
-                QUIC_BOUND_ADDRESS_LIST_ENTRY* Bound =
-                    CXPLAT_CONTAINING_RECORD(
-                        Entry,
-                        QUIC_BOUND_ADDRESS_LIST_ENTRY,
-                        Link);
-
-                if (!Bound->SendRemoveAddress) {
-                    continue;
-                }
-                CXPLAT_DBG_ASSERT(Bound->SequenceNumberValid);
-                QUIC_REMOVE_ADDRESS_EX Frame = { 0 };
-                Frame.SequenceNumber = Bound->SequenceNumber;
-
-                if (QuicRemoveAddressFrameEncode(
-                        &Frame,
-                        &Builder->DatagramLength,
-                        AvailableBufferLength,
-                        Builder->Datagram->Buffer)) {
-
-                    Bound->SendRemoveAddress = FALSE;
-                    Builder->Metadata->Frames[
-                        Builder->Metadata->FrameCount].REMOVE_ADDRESS.Sequence =
-                            Bound->SequenceNumber;
-                    if (QuicPacketBuilderAddFrame(Builder, QUIC_FRAME_REMOVE_ADDRESS, TRUE)) {
-                        return TRUE;
-                    }
-                } else {
-                    RanOutOfRoom = TRUE;
-                    break;
-                }
-            }
-
-            if (Entry == &Connection->BoundAddresses) {
-                Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_REMOVE_ADDRESS;
             }
 
             if (Builder->Metadata->FrameCount == QUIC_MAX_FRAMES_PER_PACKET) {

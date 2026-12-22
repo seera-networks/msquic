@@ -1692,54 +1692,6 @@ tracepoint(CLOG_FRAME_C, FrameLogObservedAddress , arg2, arg3, arg4, arg5, arg6)
 
 
 /*----------------------------------------------------------
-// Decoder Ring for FrameLogAddAddressInvalid
-// [%c][%cX][%llu]   ADD_ADDRESS [Invalid]
-// QuicTraceLogVerbose(
-            FrameLogAddAddressInvalid,
-            "[%c][%cX][%llu]   ADD_ADDRESS [Invalid]",
-            PtkConnPre(Connection),
-            PktRxPre(Rx),
-            PacketNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-----------------------------------------------------------*/
-#ifndef _clog_5_ARGS_TRACE_FrameLogAddAddressInvalid
-#define _clog_5_ARGS_TRACE_FrameLogAddAddressInvalid(uniqueId, encoded_arg_string, arg2, arg3, arg4)\
-tracepoint(CLOG_FRAME_C, FrameLogAddAddressInvalid , arg2, arg3, arg4);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogAddAddress
-// [%c][%cX][%llu]   ADD_ADDRESS %llu %s
-// QuicTraceLogVerbose(
-        FrameLogAddAddress,
-        "[%c][%cX][%llu]   ADD_ADDRESS %llu %s",
-        PtkConnPre(Connection),
-        PktRxPre(Rx),
-        PacketNumber,
-        Frame.SequenceNumber,
-        AddedAddrStr.Address);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-// arg5 = arg5 = Frame.SequenceNumber = arg5
-// arg6 = arg6 = AddedAddrStr.Address = arg6
-----------------------------------------------------------*/
-#ifndef _clog_7_ARGS_TRACE_FrameLogAddAddress
-#define _clog_7_ARGS_TRACE_FrameLogAddAddress(uniqueId, encoded_arg_string, arg2, arg3, arg4, arg5, arg6)\
-tracepoint(CLOG_FRAME_C, FrameLogAddAddress , arg2, arg3, arg4, arg5, arg6);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
 // Decoder Ring for FrameLogAlternativeAddressInvalid
 // [%c][%cX][%llu]   ALTERNATIVE_ADDRESS [Invalid]
 // QuicTraceLogVerbose(
@@ -1857,52 +1809,6 @@ tracepoint(CLOG_FRAME_C, FrameLogStatelessPunchMeNowInvalid , arg2, arg3, arg4);
 #ifndef _clog_7_ARGS_TRACE_FrameLogStatelessPunchMeNow
 #define _clog_7_ARGS_TRACE_FrameLogStatelessPunchMeNow(uniqueId, encoded_arg_string, arg2, arg3, arg4, arg5, arg6)\
 tracepoint(CLOG_FRAME_C, FrameLogStatelessPunchMeNow , arg2, arg3, arg4, arg5, arg6);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogRemoveAddressInvalid
-// [%c][%cX][%llu]   REMOVE_ADDRESS [Invalid]
-// QuicTraceLogVerbose(
-            FrameLogRemoveAddressInvalid,
-            "[%c][%cX][%llu]   REMOVE_ADDRESS [Invalid]",
-            PtkConnPre(Connection),
-            PktRxPre(Rx),
-            PacketNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-----------------------------------------------------------*/
-#ifndef _clog_5_ARGS_TRACE_FrameLogRemoveAddressInvalid
-#define _clog_5_ARGS_TRACE_FrameLogRemoveAddressInvalid(uniqueId, encoded_arg_string, arg2, arg3, arg4)\
-tracepoint(CLOG_FRAME_C, FrameLogRemoveAddressInvalid , arg2, arg3, arg4);\
-
-#endif
-
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for FrameLogRemoveAddress
-// [%c][%cX][%llu]   REMOVE_ADDRESS %llu
-// QuicTraceLogVerbose(
-        FrameLogRemoveAddress,
-        "[%c][%cX][%llu]   REMOVE_ADDRESS %llu",
-        PtkConnPre(Connection),
-        PktRxPre(Rx),
-        PacketNumber,
-        Frame.SequenceNumber);
-// arg2 = arg2 = PtkConnPre(Connection) = arg2
-// arg3 = arg3 = PktRxPre(Rx) = arg3
-// arg4 = arg4 = PacketNumber = arg4
-// arg5 = arg5 = Frame.SequenceNumber = arg5
-----------------------------------------------------------*/
-#ifndef _clog_6_ARGS_TRACE_FrameLogRemoveAddress
-#define _clog_6_ARGS_TRACE_FrameLogRemoveAddress(uniqueId, encoded_arg_string, arg2, arg3, arg4, arg5)\
-tracepoint(CLOG_FRAME_C, FrameLogRemoveAddress , arg2, arg3, arg4, arg5);\
 
 #endif
 

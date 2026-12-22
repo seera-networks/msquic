@@ -517,10 +517,10 @@ The observed IP address.
 
 **Preview feature**: This event is in [preview](../PreviewFeatures.md). It should be considered unstable and can be subject to breaking changes.
 
-This event is only indicated if QUIC_SETTINGS.AddAddressMode is MANUAL. This event indicates the content of an ADD_ADDRESS frame.
+This event is only indicated if QUIC_SETTINGS.AddAddressMode is MANUAL. It reports an address the peer has started advertising in its `ALTERNATIVE_ADDRESS` set.
 
 ## NOTIFY_REMOTE_ADDRESS_ADDED
-The contents of ADD_ADDRESS frame are passed in the `NOTIFY_REMOTE_ADDRESS_ADDED` struct/union.
+The address is passed in the `NOTIFY_REMOTE_ADDRESS_ADDED` struct/union. The sequence number is assigned locally: the extension advertises a whole set rather than numbering each address, so the number identifies the address to this API and has no meaning on the wire.
 
 `Address`
 
@@ -551,10 +551,10 @@ The Remote IP address of a path.
 
 **Preview feature**: This event is in [preview](../PreviewFeatures.md). It should be considered unstable and can be subject to breaking changes.
 
-This event is only indicated if QUIC_SETTINGS.AddAddressMode is MANUAL. This event indicates the content of a REMOVE_ADDRESS frame.
+This event is only indicated if QUIC_SETTINGS.AddAddressMode is MANUAL. It reports an address the peer has stopped advertising: the `ALTERNATIVE_ADDRESS` set it last sent left the address out.
 
 ## NOTIFY_REMOTE_ADDRESS_REMOVED
-The content of REMOVE_ADDRESS frame is passed in the `NOTIFY_REMOTE_ADDRESS_REMOVED` struct/union.
+The address is named by the sequence number this connection assigned it when it was reported added, in the `NOTIFY_REMOTE_ADDRESS_REMOVED` struct/union.
 
 `SequenceNumber`
 
