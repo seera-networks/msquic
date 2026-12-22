@@ -1253,6 +1253,26 @@ tracepoint(CLOG_CONNECTION_C, PathSlotYielded , arg1, arg3);\
 
 
 /*----------------------------------------------------------
+// Decoder Ring for ReconcileKeptUnremovablePath
+// [conn][%p] Reconciler kept path[%u], whose pair left the table: nowhere else to send
+// QuicTraceLogConnInfo(
+                ReconcileKeptUnremovablePath,
+                Connection,
+                "Reconciler kept path[%u], whose pair left the table: nowhere else to send",
+                Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+#ifndef _clog_4_ARGS_TRACE_ReconcileKeptUnremovablePath
+#define _clog_4_ARGS_TRACE_ReconcileKeptUnremovablePath(uniqueId, arg1, encoded_arg_string, arg3)\
+tracepoint(CLOG_CONNECTION_C, ReconcileKeptUnremovablePath , arg1, arg3);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for ReconcileRemovedPath
 // [conn][%p] Reconciler removed a path whose pair left the table
 // QuicTraceLogConnInfo(

@@ -1355,6 +1355,29 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, PathSlotYielded,
 
 
 /*----------------------------------------------------------
+// Decoder Ring for ReconcileKeptUnremovablePath
+// [conn][%p] Reconciler kept path[%u], whose pair left the table: nowhere else to send
+// QuicTraceLogConnInfo(
+                ReconcileKeptUnremovablePath,
+                Connection,
+                "Reconciler kept path[%u], whose pair left the table: nowhere else to send",
+                Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_CONNECTION_C, ReconcileKeptUnremovablePath,
+    TP_ARGS(
+        const void *, arg1,
+        unsigned int, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
+        ctf_integer(unsigned int, arg3, arg3)
+    )
+)
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for ReconcileRemovedPath
 // [conn][%p] Reconciler removed a path whose pair left the table
 // QuicTraceLogConnInfo(

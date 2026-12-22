@@ -194,10 +194,16 @@ typedef enum QUIC_PATH_ORIGIN {
     QUIC_PATH_ORIGIN_NONE = 0,
 
     //
-    // The connection's first path, from the handshake. Never removed by
-    // reconciliation -- QuicPathRemove promotes a replacement into Paths[0]
-    // rather than leaving the slot empty, so "the initial path" is a statement
-    // about how the connection started, not about which slot it occupies now.
+    // The connection's first path, from the handshake. QuicPathRemove promotes
+    // a replacement into Paths[0] rather than leaving the slot empty, so "the
+    // initial path" is a statement about how the connection started, not about
+    // which slot it occupies now.
+    //
+    // Reconciliation may remove it, but only once the host no longer offers the
+    // pair it is on and the connection has somewhere else to send. It used to
+    // be exempt outright, which is #248: with multipath the first slot does not
+    // move, so the path whose local address had gone stayed there, and nothing
+    // but dead-path detection would ever take it away.
     //
     QUIC_PATH_ORIGIN_INITIAL,
 

@@ -10937,7 +10937,9 @@ QuicConnAddPath(
         // candidate the stack opened on its own guess; the application's path
         // is the one with a purpose. The reverse trade would be the stack
         // overruling an instruction, which is why QuicConnReconcileRemovePaths
-        // has never touched a path it did not open.
+        // never touches a path the application asked for -- and why the slot
+        // yielded here is a reconciler path even now that removal can also
+        // reach the path the handshake came in on.
         //
         if (Origin != QUIC_PATH_ORIGIN_APPLICATION ||
             !QuicConnYieldPathSlot(Connection)) {
@@ -12704,19 +12706,127 @@ QuicConnHasPathForRemote(
 }
 
 //
+// Whether the host still has this local address, as far as the library's
+// snapshot knows -- and, separately, whether it knows at all.
+//
+// Asked only about a path the reconciler did not open on its own guess, where
+// "the candidate table holds no pair for it" is not a good enough reason to
+// take it away. The table can lack a pair whose address is perfectly alive: a
+// local address policy excludes that address, or the cross product of locals
+// and remotes overflowed QUIC_MAX_CANDIDATE_PAIRS and this pair lost the
+// ranking. Removing the connection's own first path for either of those would
+// overrule the application -- QUIC_PARAM_CONN_ADD_LOCAL_ADDRESS_POLICY is
+// documented not to do that to an address named before start -- so this asks
+// the stronger question the removal actually depends on.
+//
+// Unknown when the host reports nothing at all: no monitor snapshot on this
+// platform, or none yet. The caller keeps the path then, which is what
+// CandidatePairsApproximate does one level up for the table as a whole.
+//
+// The snapshot names addresses and carries no port, so the comparison is on
+// port-zeroed copies -- and with QuicAddrCompare rather than QuicAddrCompareIp,
+// which branches on the first argument's family alone and would memcmp a v4
+// sin_addr against a v6 sin6_flowinfo.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+static
+BOOLEAN
+QuicConnLocalAddressStillOnHost(
+    _In_ const QUIC_ADDR* Address,
+    _Out_ BOOLEAN* Known
+    )
+{
+    *Known = FALSE;
+
+    CXPLAT_LOCAL_ADDRESS* Locals = NULL;
+    uint32_t LocalCount = 0;
+    CXPLAT_LOCAL_ADDRESS* Removed = NULL;
+    uint32_t RemovedCount = 0;
+    uint64_t Generation = 0;
+    uint64_t RouteGeneration = 0;
+    if (QUIC_FAILED(
+            QuicLibraryGetLocalAddresses(
+                &Locals, &LocalCount, &Removed, &RemovedCount, &Generation,
+                &RouteGeneration))) {
+        return FALSE;
+    }
+    if (Removed != NULL) {
+        CXPLAT_FREE(Removed, QUIC_POOL_DATAPATH_ADDRESSES);
+    }
+    if (Locals == NULL) {
+        return FALSE;
+    }
+    if (LocalCount == 0) {
+        CXPLAT_FREE(Locals, QUIC_POOL_DATAPATH_ADDRESSES);
+        return FALSE;
+    }
+
+    QUIC_ADDR Wanted = *Address;
+    QuicAddrSetPort(&Wanted, 0);
+
+    BOOLEAN Found = FALSE;
+    for (uint32_t i = 0; i < LocalCount && !Found; ++i) {
+        QUIC_ADDR Candidate = Locals[i].Address;
+        QuicAddrSetPort(&Candidate, 0);
+        Found = QuicAddrCompare(&Candidate, &Wanted);
+    }
+
+    CXPLAT_FREE(Locals, QUIC_POOL_DATAPATH_ADDRESSES);
+    *Known = TRUE;
+    return Found;
+}
+
+//
 // Step 2 of the reconciler: drop the paths the table no longer holds a pair
 // for.
 //
-// Three things are never removed, and each for its own reason:
+// Two things are never removed, and each for its own reason:
 //
-//  - paths this reconciler did not create. QUIC_PARAM_CONN_ADD_PATH is public
-//    API, so an application can manage paths the table knows nothing about,
-//    and reconciling them away would break it the moment AUTO were on. This is
-//    what stage 2 recorded the origin for.
-//  - Paths[0]. Replacing it is a migration -- stage 4's decision to make, from
-//    the table's head, not a side effect of an address disappearing here.
-//  - the last path. QuicConnRemovePath on a single path aborts the connection,
-//    and a host that is briefly offline is not a failure.
+//  - paths neither this reconciler nor the handshake created. The application
+//    asked for one through QUIC_PARAM_CONN_ADD_PATH, which is public API, so
+//    reconciling it away would break an application that manages paths by hand
+//    the moment AUTO were on; the peer chose the other kind by sending from an
+//    address with no path, and this side has no say over that. Which is which
+//    is what stage 2 recorded the origin for.
+//  - the last place the connection can still send from. A host that is briefly
+//    offline is not a failure, and the caller is told so that it can ask again
+//    once step 3 has opened somewhere else to send.
+//
+// The connection's own first path used to be a third, on the grounds that
+// replacing it is a migration and therefore step 4's decision. That is still
+// true without multipath, where this leaves Paths[0] alone: removing the
+// active path there means QuicConnRemovePath promoting whichever other path
+// still holds a destination CID, with no validation behind it and no
+// LOCAL_ADDRESS_CHANGED to show for it -- and aborting the connection when no
+// path holds one. QuicConnAutoMigrate already handles a lost active address in
+// that configuration, by migrating onto an address the host still has.
+//
+// With multipath it was wrong, and is #248: Paths[0] does not move, so the
+// path whose local address went away stays the first path for as long as it
+// exists. AUTO keeps it when the address goes -- at that moment there is
+// nothing validated to promote -- and nothing re-opens the question once the
+// reconciler has put paths on the new address. The only exit left was dead-path
+// detection in loss detection, which cannot run before DisconnectTimeoutMs has
+// passed and depends on the shared timer still being armed. Here the table
+// already says the pair is gone and other paths are already carrying the
+// connection, so the path can go now.
+//
+// It takes one condition more than the reconciler's own paths do, though: the
+// host must actually have stopped offering the address. A pair can leave the
+// table with its address alive -- a policy excludes it, or the cross product
+// outgrew QUIC_MAX_CANDIDATE_PAIRS -- and for a speculative path that is
+// reason enough to drop it, while for the path the connection was built on it
+// is not. QuicConnLocalAddressStillOnHost is that condition.
+//
+// Whether it can go is QuicConnHasOtherUsablePath rather than a path count,
+// because a count of two can be two paths that cannot carry anything: an
+// abandon in flight leaves its path in the array with LocalClose set, and a
+// path whose path ID has no CIDs yet cannot send either. It is the same
+// question loss detection asks before it decides that a dead path is not a
+// dead connection, and the same answer has to serve: abandon the path and the
+// PATH_ABANDON frame still has somewhere to go. Without multipath the test is
+// the count it has always been -- the paths this can reach there are not the
+// active one, so no promotion is involved.
 //
 // The work is collected first and removed afterwards, rather than rescanning
 // after each removal. That is not a tidiness choice. Under multipath
@@ -12730,15 +12840,20 @@ QuicConnHasPathForRemote(
 //
 // Addresses are copied out for a related reason: QuicConnRemovePath can
 // memmove the path array, so a QUIC_PATH* or an index taken before the call
-// does not survive it.
+// does not survive it. The path is looked up again from its endpoints for each
+// removal, which is also what keeps the usable-path test above honest -- the
+// previous removal in this same loop may have been what took the last one.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 static
 void
 QuicConnReconcileRemovePaths(
-    _In_ QUIC_CONNECTION* Connection
+    _In_ QUIC_CONNECTION* Connection,
+    _Out_ BOOLEAN* KeptUnremovablePath
     )
 {
+    *KeptUnremovablePath = FALSE;
+
     if (Connection->CandidatePairsApproximate) {
         //
         // The table was built without enough information to say that a pair is
@@ -12754,21 +12869,20 @@ QuicConnReconcileRemovePaths(
     uint32_t Count = 0;
 
     //
-    // From index 1, and deliberately without testing IsActive. Under multipath
-    // several paths carry IsActive at once, so testing it would make every
-    // working path unremovable -- which would quietly cost the pass its
-    // removal step, and with it the ordering guarantee the whole operation
-    // exists for. Without multipath only Paths[0] is ever active, so starting
-    // at index 1 says the same thing. QuicConnAutoRemoveLostPaths, which
-    // abandons paths for the same reason on the forced-migration side, draws
-    // the line in exactly this place.
+    // From index 1 without multipath, for the reason above, and deliberately
+    // without testing IsActive in either configuration. Under multipath several
+    // paths carry IsActive at once, so testing it would make every working path
+    // unremovable -- which would quietly cost the pass its removal step, and
+    // with it the ordering guarantee the whole operation exists for.
     //
     CXPLAT_DBG_ASSERT(Connection->Paths.Count <= QUIC_MAX_PATH_COUNT);
-    for (uint8_t i = 1; i < Connection->Paths.Count; ++i) {
+    const uint8_t FirstIndex = Connection->State.MultipathNegotiated ? 0 : 1;
+    for (uint8_t i = FirstIndex; i < Connection->Paths.Count; ++i) {
         const QUIC_PATH* Path = &Connection->Paths.Paths[i];
         if (Path->Binding == NULL ||
             Path->LocalClose ||
-            Path->Origin != QUIC_PATH_ORIGIN_RECONCILER) {
+            (Path->Origin != QUIC_PATH_ORIGIN_RECONCILER &&
+             Path->Origin != QUIC_PATH_ORIGIN_INITIAL)) {
             //
             // LocalClose means an abandon is already in flight, so asking
             // again would only send a second PATH_ABANDON.
@@ -12780,6 +12894,18 @@ QuicConnReconcileRemovePaths(
             continue;
         }
 
+        if (Path->Origin == QUIC_PATH_ORIGIN_INITIAL) {
+            //
+            // The connection's own first path needs more than the table's
+            // silence: see QuicConnLocalAddressStillOnHost.
+            //
+            BOOLEAN Known = FALSE;
+            if (QuicConnLocalAddressStillOnHost(&Path->Route.LocalAddress, &Known) ||
+                !Known) {
+                continue;
+            }
+        }
+
         CXPLAT_DBG_ASSERT(Count < QUIC_MAX_PATH_COUNT);
         Locals[Count] = Path->Route.LocalAddress;
         Remotes[Count] = Path->Route.RemoteAddress;
@@ -12787,12 +12913,39 @@ QuicConnReconcileRemovePaths(
     }
 
     for (uint32_t i = 0; i < Count; ++i) {
+        QUIC_PATH* Path =
+            QuicConnGetPathByAddress(Connection, &Locals[i], &Remotes[i]);
+        if (Path == NULL || Path->LocalClose) {
+            //
+            // Already gone, or closed by an earlier removal in this same loop
+            // -- QuicConnRemovePath matches on endpoints too, so a pair that
+            // appears twice is removed once.
+            //
+            continue;
+        }
+
         //
-        // Re-checked each time rather than once: removing the previous one may
-        // have been what took the count down to one.
+        // Re-asked for each path rather than once: removing the previous one
+        // may have been what took away the last place left to send.
         //
-        if (Connection->Paths.Count <= 1) {
-            break;
+        const BOOLEAN CanSpare =
+            Connection->State.MultipathNegotiated ?
+                QuicConnHasOtherUsablePath(Connection, Path) :
+                Connection->Paths.Count > 1;
+        if (!CanSpare) {
+            //
+            // Kept, and said out loud: the caller retries after step 3, and
+            // whether the pass ended with a path it could not drop is the
+            // thing to look for in a trace when a dead path outlives its
+            // address.
+            //
+            *KeptUnremovablePath = TRUE;
+            QuicTraceLogConnInfo(
+                ReconcileKeptUnremovablePath,
+                Connection,
+                "Reconciler kept path[%u], whose pair left the table: nowhere else to send",
+                Path->ID);
+            continue;
         }
 
         QUIC_PATH_PARAM Param = { &Locals[i], &Remotes[i] };
@@ -13618,8 +13771,29 @@ QuicConnReconcilePaths(
     }
 
 
-    QuicConnReconcileRemovePaths(Connection);
+    BOOLEAN KeptUnremovablePath = FALSE;
+    QuicConnReconcileRemovePaths(Connection, &KeptUnremovablePath);
     QuicConnReconcileCreatePaths(Connection);
+
+    //
+    // A path whose pair has left the table but which was the only place left to
+    // send from is kept rather than removed, and step 3 is exactly the thing
+    // that can have changed that: a path it opens is usable to the send path as
+    // soon as it has its CIDs, which QuicConnOpenNewPath settles before it
+    // returns, so it counts here without waiting to be validated.
+    //
+    // This is the other half of why the order matters, and the half #248
+    // needed: the host swapping one address for another leaves the connection
+    // on a single path it cannot send from and cannot drop, and the pass that
+    // opens its replacement is the pass that can finally let it go. Asked once,
+    // not in a loop -- a second removal pass changes nothing creation did not
+    // -- and the next pass asks again if the answer is still no.
+    //
+    if (KeptUnremovablePath) {
+        BOOLEAN StillKept = FALSE;
+        QuicConnReconcileRemovePaths(Connection, &StillKept);
+    }
+
     QuicConnReconcileMigrate(Connection);
 }
 
