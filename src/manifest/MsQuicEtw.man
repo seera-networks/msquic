@@ -4790,15 +4790,15 @@
             />
         <string
             id="Etw.ConnRecvTcpData"
-            value="[conn][%p] Recv %u TCP data, %u bytes"
+            value="[conn][%1] Recv %2 TCP data, %3 bytes"
             />
         <string
             id="Etw.ConnRecvPacket"
-            value="[conn][%p][RX] %hu bytes"
+            value="[conn][%1][RX] %2 bytes"
             />
         <string
             id="Etw.ConnEarlyDataStatus"
-            value="[conn][%p] Early data %s"
+            value="[conn][%1] Early data %2"
             />
         <string
             id="Etw.StreamCreated"
