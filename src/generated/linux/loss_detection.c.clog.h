@@ -374,13 +374,13 @@ tracepoint(CLOG_LOSS_DETECTION_C, KeyChangeConfirmed , arg1);\
             ConnLossDetectionTimerSet,
             "[conn][%p] Setting loss detection %hhu timer for %u us. (ProbeCount=%hu)",
             Connection,
-            TimeoutType,
-            (uint32_t)Delay,
-            LossDetection->ProbeCount);
+            EarliestType,
+            (uint32_t)EarliestDelay,
+            Earliest->ProbeCount);
 // arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = TimeoutType = arg3
-// arg4 = arg4 = (uint32_t)Delay = arg4
-// arg5 = arg5 = LossDetection->ProbeCount = arg5
+// arg3 = arg3 = EarliestType = arg3
+// arg4 = arg4 = (uint32_t)EarliestDelay = arg4
+// arg5 = arg5 = Earliest->ProbeCount = arg5
 ----------------------------------------------------------*/
 #ifndef _clog_6_ARGS_TRACE_ConnLossDetectionTimerSet
 #define _clog_6_ARGS_TRACE_ConnLossDetectionTimerSet(uniqueId, encoded_arg_string, arg2, arg3, arg4, arg5)\
