@@ -3710,6 +3710,56 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnPathValidationTimeout,
 
 
 /*----------------------------------------------------------
+// Decoder Ring for ConnLocalAddrRemoved
+// [conn][%p] Removed Local IP: %!ADDR!
+// QuicTraceEvent(
+            ConnLocalAddrRemoved,
+            "[conn][%p] Removed Local IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(PrevLocalAddress), &PrevLocalAddress));
+// arg2 = arg2 = Connection = arg2
+// arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(PrevLocalAddress), &PrevLocalAddress) = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnLocalAddrRemoved,
+    TP_ARGS(
+        const void *, arg2,
+        unsigned int, arg3_len,
+        const void *, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg2, (uint64_t)arg2)
+        ctf_integer(unsigned int, arg3_len, arg3_len)
+        ctf_sequence(char, arg3, arg3, unsigned int, arg3_len)
+    )
+)
+
+
+
+/*----------------------------------------------------------
+// Decoder Ring for ConnRemoteAddrRemoved
+// [conn][%p] Removed Remote IP: %!ADDR!
+// QuicTraceEvent(
+            ConnRemoteAddrRemoved,
+            "[conn][%p] Removed Remote IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(PrevRemoteAddress), &PrevRemoteAddress));
+// arg2 = arg2 = Connection = arg2
+// arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(PrevRemoteAddress), &PrevRemoteAddress) = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnRemoteAddrRemoved,
+    TP_ARGS(
+        const void *, arg2,
+        unsigned int, arg3_len,
+        const void *, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg2, (uint64_t)arg2)
+        ctf_integer(unsigned int, arg3_len, arg3_len)
+        ctf_sequence(char, arg3, arg3, unsigned int, arg3_len)
+    )
+)
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for ConnBoundAddrAdded
 // [conn][%p] New Bound IP: %!ADDR!
 // QuicTraceEvent(
@@ -3760,55 +3810,5 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnObservedAddrAdded,
         ctf_sequence(char, arg3, arg3, unsigned int, arg3_len)
         ctf_integer(unsigned int, arg4_len, arg4_len)
         ctf_sequence(char, arg4, arg4, unsigned int, arg4_len)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for ConnLocalAddrRemoved
-// [conn][%p] Removed Local IP: %!ADDR!
-// QuicTraceEvent(
-            ConnLocalAddrRemoved,
-            "[conn][%p] Removed Local IP: %!ADDR!",
-            Connection,
-            CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.LocalAddress), &Connection->Paths.Paths[0].Route.LocalAddress));
-// arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.LocalAddress), &Connection->Paths.Paths[0].Route.LocalAddress) = arg3
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnLocalAddrRemoved,
-    TP_ARGS(
-        const void *, arg2,
-        unsigned int, arg3_len,
-        const void *, arg3), 
-    TP_FIELDS(
-        ctf_integer_hex(uint64_t, arg2, (uint64_t)arg2)
-        ctf_integer(unsigned int, arg3_len, arg3_len)
-        ctf_sequence(char, arg3, arg3, unsigned int, arg3_len)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for ConnRemoteAddrRemoved
-// [conn][%p] Removed Remote IP: %!ADDR!
-// QuicTraceEvent(
-            ConnRemoteAddrRemoved,
-            "[conn][%p] Removed Remote IP: %!ADDR!",
-            Connection,
-            CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.RemoteAddress), &Connection->Paths.Paths[0].Route.RemoteAddress));
-// arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.RemoteAddress), &Connection->Paths.Paths[0].Route.RemoteAddress) = arg3
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_CONNECTION_C, ConnRemoteAddrRemoved,
-    TP_ARGS(
-        const void *, arg2,
-        unsigned int, arg3_len,
-        const void *, arg3), 
-    TP_FIELDS(
-        ctf_integer_hex(uint64_t, arg2, (uint64_t)arg2)
-        ctf_integer(unsigned int, arg3_len, arg3_len)
-        ctf_sequence(char, arg3, arg3, unsigned int, arg3_len)
     )
 )

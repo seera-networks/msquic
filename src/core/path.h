@@ -179,6 +179,19 @@ typedef struct QUIC_PATH {
     BOOLEAN StatelessPunchAttempt : 1;
 
     //
+    // This path's local (remote) address has been announced to a trace with
+    // ConnLocalAddrAdded (ConnRemoteAddrAdded), so QuicPathRemove may report it
+    // leaving. Not every address a path holds has been: Paths[0] takes a local
+    // address from QUIC_PARAM_CONN_LOCAL_ADDRESS before Start with no event of
+    // its own, QuicConnAddPath leaves an unspecified address alone, and
+    // QuicConnOpenNewPath can fail between resolving a path's addresses and
+    // announcing them. Reporting any of those removed would have a trace watch
+    // an address leave a connection it never saw it join.
+    //
+    BOOLEAN LocalAddrAnnounced : 1;
+    BOOLEAN RemoteAddrAnnounced : 1;
+
+    //
     // The ending time of ECN validation testing state in microseconds.
     //
     uint64_t EcnTestingEndingTime;
@@ -459,6 +472,22 @@ QuicPathGetMinSendAllowance(
     return
         QUIC_MIN_SEND_ALLOWANCE_FOR_FAMILY(
             QuicAddrGetFamily(&Path->Route.RemoteAddress));
+}
+
+//
+// Whether an address names something, as opposed to the unspecified address a
+// caller passes to leave the choice to the stack. Same test the binding
+// configuration makes to decide whether to pass an address at all, and what
+// keeps QuicConnAddPath from announcing "::" as an address the connection
+// gained while the path waits to open.
+//
+QUIC_INLINE
+BOOLEAN
+QuicAddrIsSpecified(
+    _In_ const QUIC_ADDR* Addr
+    )
+{
+    return !QuicAddrIsWildCard(Addr) || QuicAddrGetPort(Addr) != 0;
 }
 
 typedef enum QUIC_PATH_VALID_REASON {

@@ -249,6 +249,12 @@ QuicPathUpdateActive(
 
     QuicPathSetActive(Connection, PathSet->PendingActivePathId);
 
+    //
+    // Upstream asks here whether the address the connection is moving off
+    // should be reported removed. It should not: the path it belongs to is
+    // still on the connection, still announced and still able to carry
+    // packets, and QuicPathRemove reports its addresses when it does go.
+    //
     QUIC_PATH* ActivePath = QuicPathGetActive(PathSet);
     QuicTraceEvent(
         ConnRemoteAddrAdded,
@@ -256,7 +262,8 @@ QuicPathUpdateActive(
         Connection,
         CASTED_CLOG_BYTEARRAY(
             sizeof(ActivePath->Route.RemoteAddress),
-            &ActivePath->Route.RemoteAddress)); // TODO - Addr removed event?
+            &ActivePath->Route.RemoteAddress));
+    ActivePath->RemoteAddrAnnounced = TRUE;
 
     QUIC_CONNECTION_EVENT Event;
     Event.Type = QUIC_CONNECTION_EVENT_PEER_ADDRESS_CHANGED;
@@ -292,6 +299,39 @@ QuicPathRemove(
         "[conn][%p] Path[%u] Removed",
         Connection,
         Path->ID);
+
+    //
+    // The addresses a path brings to the connection are announced as they
+    // arrive -- QuicConnStart and the first received packet for the initial
+    // path, QuicConnOpenNewPath for one this side opens, QuicConnAddPath for
+    // one still waiting to open, QuicConnGetPathForPacket for one the peer
+    // brought in -- so trace them leaving too, or a trace lists every address
+    // the connection ever used with no sign of which ones it still has.
+    //
+    // Only what was announced, which is what the two flags record: an address a
+    // trace never saw arrive is not one to report leaving.
+    //
+    // Taken here rather than next to the array shift below for two reasons:
+    // the fallback promotion further down swaps this path's contents into
+    // another slot, after which Path no longer names it; and the last-path
+    // case returns early, keeping the slot valid for in-flight operations
+    // while the connection closes. Both still take the addresses away.
+    //
+    if (Path->LocalAddrAnnounced) {
+        QuicTraceEvent(
+            ConnLocalAddrRemoved,
+            "[conn][%p] Removed Local IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+    }
+
+    if (Path->RemoteAddrAnnounced) {
+        QuicTraceEvent(
+            ConnRemoteAddrRemoved,
+            "[conn][%p] Removed Remote IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+    }
 
     if (PathSet->Count == 1) {
         //
@@ -966,6 +1006,30 @@ QuicConnGetPathForPacket(
     QuicCopyRouteInfo(&Path->Route, Packet->Route);
     Path->Route.State = RouteUnresolved;
     Path->Route.Queue = NULL;
+
+    //
+    // A path the peer brought in is announced here and nowhere else: it already
+    // has a binding -- the bound address the packet arrived on -- so
+    // QuicConnOpenNewPaths passes over it, and QuicPathUpdateActive announces
+    // only the remote address and only if the path ever becomes the active one.
+    // Without this, the removal events in QuicPathRemove would be the first and
+    // last a trace heard of these addresses. Both come off the packet, so both
+    // are real.
+    //
+    QuicTraceEvent(
+        ConnLocalAddrAdded,
+        "[conn][%p] New Local IP: %!ADDR!",
+        Connection,
+        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+
+    QuicTraceEvent(
+        ConnRemoteAddrAdded,
+        "[conn][%p] New Remote IP: %!ADDR!",
+        Connection,
+        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+
+    Path->LocalAddrAnnounced = TRUE;
+    Path->RemoteAddrAnnounced = TRUE;
 
     QuicPathValidate(Path);
     QuicPathIDRelease(PathID, QUIC_PATHID_REF_LOOKUP);

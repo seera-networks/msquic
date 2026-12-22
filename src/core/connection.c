@@ -187,6 +187,9 @@ QuicConnAlloc(
             Connection,
             CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
 
+        Path->LocalAddrAnnounced = TRUE;
+        Path->RemoteAddrAnnounced = TRUE;
+
         BOOLEAN FatalError = FALSE;
         PathID = QuicPathIDSetGetPathIDForPeer(
             &Connection->PathIDs,
@@ -2820,7 +2823,12 @@ QuicConnTraceRundownOper(
     if (Connection->State.Started) {
         QUIC_PATH_SET* PathSet = &Connection->Paths;
         for (uint8_t i = 0; i < PathSet->Count; ++i) {
-            if (Connection->State.LocalAddressSet || i != 0) {
+            //
+            // Replays what the live trace announced, so a trace that attached
+            // late sees the same set of addresses a trace that was there from
+            // the start would have, and the removal events still pair up.
+            //
+            if (PathSet->Paths[i].LocalAddrAnnounced) {
                 QuicTraceEvent(
                     ConnLocalAddrAdded,
                      "[conn][%p] New Local IP: %!ADDR!",
@@ -2829,7 +2837,7 @@ QuicConnTraceRundownOper(
                         sizeof(PathSet->Paths[i].Route.LocalAddress),
                         &PathSet->Paths[i].Route.LocalAddress));
             }
-            if (Connection->State.RemoteAddressSet || i != 0) {
+            if (PathSet->Paths[i].RemoteAddrAnnounced) {
                 QuicTraceEvent(
                     ConnRemoteAddrAdded,
                     "[conn][%p] New Remote IP: %!ADDR!",
@@ -3934,6 +3942,14 @@ QuicConnStart(
         Connection,
         CASTED_CLOG_BYTEARRAY(sizeof(*RemoteAddress), RemoteAddress));
 
+    //
+    // A QMux connection announces its socket's remote address, which is not
+    // the path's, so there is nothing for the path to claim as announced.
+    //
+    if (RemoteAddress == &Path->Route.RemoteAddress) {
+        Path->RemoteAddrAnnounced = TRUE;
+    }
+
     if (!QuicConnIsQMux(Connection)) {
         CXPLAT_UDP_CONFIG UdpConfig = {0};
         UdpConfig.LocalAddress = Connection->State.LocalAddressSet ? &Path->Route.LocalAddress : NULL;
@@ -4015,6 +4031,8 @@ QuicConnStart(
             "[conn][%p] New Local IP: %!ADDR!",
             Connection,
             CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+
+        Path->LocalAddrAnnounced = TRUE;
 
     } else {
         QUIC_QMUX* QMux = QuicConnGetQMux(Connection);
@@ -10341,6 +10359,14 @@ QuicConnOpenNewPath(
         }
     }
 
+    //
+    // Kept to compare against what the binding resolves, so an announcement
+    // QuicConnAddPath made for the address asked for can be retracted when it
+    // is not the address the path ends up with.
+    //
+    const QUIC_ADDR PrevLocalAddress = Path->Route.LocalAddress;
+    const QUIC_ADDR PrevRemoteAddress = Path->Route.RemoteAddress;
+
     QuicBindingGetLocalAddress(
         Path->Binding,
         &Path->Route.LocalAddress);
@@ -10357,6 +10383,52 @@ QuicConnOpenNewPath(
         CxPlatCopyMemory(&Path->Route.RemoteAddress,
             &Connection->Paths.Paths[0].Route.RemoteAddress,
             sizeof(QUIC_ADDR));
+    }
+
+    //
+    // The path's addresses are final here, so announce them here: between this
+    // point and the end of the function are the path ID and source CID failure
+    // paths, and a path removed down one of those would otherwise be reported
+    // as losing addresses no trace ever saw it gain.
+    //
+    // A pending announcement is retracted first when the binding resolved
+    // something else, which is the usual case for a caller that named an
+    // interface and left the port, or the remote address, to the stack.
+    //
+    if (Path->LocalAddrAnnounced &&
+        !QuicAddrCompare(&PrevLocalAddress, &Path->Route.LocalAddress)) {
+        QuicTraceEvent(
+            ConnLocalAddrRemoved,
+            "[conn][%p] Removed Local IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(PrevLocalAddress), &PrevLocalAddress));
+        Path->LocalAddrAnnounced = FALSE;
+    }
+    if (!Path->LocalAddrAnnounced) {
+        QuicTraceEvent(
+            ConnLocalAddrAdded,
+            "[conn][%p] New Local IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+        Path->LocalAddrAnnounced = TRUE;
+    }
+
+    if (Path->RemoteAddrAnnounced &&
+        !QuicAddrCompare(&PrevRemoteAddress, &Path->Route.RemoteAddress)) {
+        QuicTraceEvent(
+            ConnRemoteAddrRemoved,
+            "[conn][%p] Removed Remote IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(PrevRemoteAddress), &PrevRemoteAddress));
+        Path->RemoteAddrAnnounced = FALSE;
+    }
+    if (!Path->RemoteAddrAnnounced) {
+        QuicTraceEvent(
+            ConnRemoteAddrAdded,
+            "[conn][%p] New Remote IP: %!ADDR!",
+            Connection,
+            CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+        Path->RemoteAddrAnnounced = TRUE;
     }
     if (Connection->State.MultipathNegotiated) {
         PathID = QuicPathIDSetGetUnusedPathID(&Connection->PathIDs);
@@ -10443,18 +10515,6 @@ QuicConnOpenNewPath(
     if (Path->PathID->SourceCids.Next == NULL) {
         QuicPathIDGenerateNewSourceCids(Path->PathID, FALSE);
     }
-
-    QuicTraceEvent(
-        ConnLocalAddrAdded,
-        "[conn][%p] New Local IP: %!ADDR!",
-        Connection,
-        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
-
-    QuicTraceEvent(
-        ConnRemoteAddrAdded,
-        "[conn][%p] New Remote IP: %!ADDR!",
-        Connection,
-        CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
 
     QUIC_CID_LIST_ENTRY* NewDestCid = QuicPathIDGetUnusedDestCid(Path->PathID);
 
@@ -10954,6 +11014,31 @@ QuicConnAddPath(
     // QuicConnOpenNewPaths when the handshake is confirmed.
     //
     if (!Connection->State.Connected) {
+        //
+        // Announced here because nothing else will until the path opens, and it
+        // may be removed before it ever does -- QUIC_PARAM_CONN_REMOVE_PATH
+        // before Start is exactly that, and so is a reconciler path traded away
+        // for a slot. QuicConnOpenNewPath announces again when the path opens,
+        // with the address the binding actually resolved; this one is the
+        // address asked for, which is all the path has to go on in the
+        // meantime.
+        //
+        if (QuicAddrIsSpecified(&Path->Route.LocalAddress)) {
+            QuicTraceEvent(
+                ConnLocalAddrAdded,
+                "[conn][%p] New Local IP: %!ADDR!",
+                Connection,
+                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+            Path->LocalAddrAnnounced = TRUE;
+        }
+        if (QuicAddrIsSpecified(&Path->Route.RemoteAddress)) {
+            QuicTraceEvent(
+                ConnRemoteAddrAdded,
+                "[conn][%p] New Remote IP: %!ADDR!",
+                Connection,
+                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+            Path->RemoteAddrAnnounced = TRUE;
+        }
         goto Done;
     }
 
@@ -11140,6 +11225,7 @@ QuicConnActivatePath(
             "[conn][%p] New Local IP: %!ADDR!",
             Connection,
             CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.LocalAddress), &Connection->Paths.Paths[0].Route.LocalAddress));
+        Connection->Paths.Paths[0].LocalAddrAnnounced = TRUE;
     }
 
     if (!QuicAddrCompare(&Connection->Paths.Paths[0].Route.RemoteAddress, Param->RemoteAddress)) {
@@ -11167,6 +11253,7 @@ QuicConnActivatePath(
             "[conn][%p] New Remote IP: %!ADDR!",
             Connection,
             CASTED_CLOG_BYTEARRAY(sizeof(Connection->Paths.Paths[0].Route.RemoteAddress), &Connection->Paths.Paths[0].Route.RemoteAddress));
+        Connection->Paths.Paths[0].RemoteAddrAnnounced = TRUE;
     }
 
     QuicCongestionControlReset(&Connection->Paths.Paths[0].PathID->CongestionControl, FALSE);
@@ -11419,6 +11506,32 @@ QuicConnRemovePath(
 
                 if (Connection->Paths.Count == 1) {
                     if (QuicConnIsClient(Connection) && !Connection->State.Started) {
+                        //
+                        // The slot stays: a client that has not started keeps
+                        // Paths[0] and only forgets the addresses set on it. So
+                        // QuicPathRemove never runs, and the removal traces it
+                        // would have emitted are taken here instead, under the
+                        // same announced-first rule: QUIC_PARAM_CONN_LOCAL_ADDRESS
+                        // before Start fills in Paths[0] without an event of its
+                        // own, and QuicConnAddPath announces only the addresses
+                        // the caller named, so neither flag can be assumed.
+                        //
+                        if (Path->LocalAddrAnnounced) {
+                            QuicTraceEvent(
+                                ConnLocalAddrRemoved,
+                                "[conn][%p] Removed Local IP: %!ADDR!",
+                                Connection,
+                                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.LocalAddress), &Path->Route.LocalAddress));
+                        }
+                        if (Path->RemoteAddrAnnounced) {
+                            QuicTraceEvent(
+                                ConnRemoteAddrRemoved,
+                                "[conn][%p] Removed Remote IP: %!ADDR!",
+                                Connection,
+                                CASTED_CLOG_BYTEARRAY(sizeof(Path->Route.RemoteAddress), &Path->Route.RemoteAddress));
+                        }
+                        Path->LocalAddrAnnounced = FALSE;
+                        Path->RemoteAddrAnnounced = FALSE;
                         Connection->State.LocalAddressSet = FALSE;
                         Connection->State.RemoteAddressSet = FALSE;
                     } else {
@@ -14221,6 +14334,7 @@ QuicConnParamSet(
                 CASTED_CLOG_BYTEARRAY(
                     sizeof(QuicPathGetActive(&Connection->Paths)->Route.LocalAddress),
                     &QuicPathGetActive(&Connection->Paths)->Route.LocalAddress));
+            QuicPathGetActive(&Connection->Paths)->LocalAddrAnnounced = TRUE;
 
             QuicCongestionControlReset(&Connection->Paths.Paths[0].PathID->CongestionControl, FALSE);
 
