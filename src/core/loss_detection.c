@@ -265,6 +265,7 @@ QuicLossDetectionComputeTimerDelay(
     )
 {
     QUIC_PATHID* PathID = QuicLossDetectionGetPathID(LossDetection);
+    // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): False positive: embedded LossDetection is valid.
     QUIC_CONNECTION* Connection = PathID->Connection;
 
     *Delay = 0;
