@@ -1376,6 +1376,30 @@ TEST(Basic, PathReconcilerKeepsApplicationPath) {
 #endif
 }
 
+TEST(Basic, PathReconcilerRemovesLostInitialPath) {
+#if !DEBUG
+    GTEST_SKIP() << "QuicTestPathReconcilerRemovesLostInitialPath needs QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE, which is debug only.";
+#else
+    if (TestingKernelMode) {
+        GTEST_SKIP() << "QuicTestPathReconcilerRemovesLostInitialPath is user-mode only.";
+    }
+    TestLogger Logger("QuicTestPathReconcilerRemovesLostInitialPath");
+    QuicTestPathReconcilerRemovesLostInitialPath();
+#endif
+}
+
+TEST(Basic, PathReconcilerKeepsPolicyExcludedInitialPath) {
+#if !DEBUG
+    GTEST_SKIP() << "QuicTestPathReconcilerKeepsPolicyExcludedInitialPath needs QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE, which is debug only.";
+#else
+    if (TestingKernelMode) {
+        GTEST_SKIP() << "QuicTestPathReconcilerKeepsPolicyExcludedInitialPath is user-mode only.";
+    }
+    TestLogger Logger("QuicTestPathReconcilerKeepsPolicyExcludedInitialPath");
+    QuicTestPathReconcilerKeepsPolicyExcludedInitialPath();
+#endif
+}
+
 TEST(Basic, LocalAddressPolicy) {
 #if !DEBUG
     GTEST_SKIP() << "QuicTestLocalAddressPolicy needs QUIC_PARAM_CONN_TEST_PATH_ADDRESSES, which is debug only.";
