@@ -12128,6 +12128,22 @@
       ],
       "macroName": "QuicTraceLogConnInfo"
     },
+    "ReconcileKeptUnremovablePath": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Reconciler kept path[%u], whose pair left the table: nowhere else to send",
+      "UniqueId": "ReconcileKeptUnremovablePath",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
     "ReconcileMigrateAbandoned": {
       "ModuleProperites": {},
       "TraceString": "[conn][%p] Reconciler lost the path it was migrating onto",
@@ -20142,6 +20158,11 @@
         "UniquenessHash": "89205005-0f41-220b-7872-5cf44e1ad36f",
         "TraceID": "ReconcileDeferredNoPathID",
         "EncodingString": "[conn][%p] Reconciler has no unused path ID for a new path; retrying later"
+      },
+      {
+        "UniquenessHash": "698357b8-561b-eee8-f848-22d97005263f",
+        "TraceID": "ReconcileKeptUnremovablePath",
+        "EncodingString": "[conn][%p] Reconciler kept path[%u], whose pair left the table: nowhere else to send"
       },
       {
         "UniquenessHash": "4e629e20-48c1-7e50-e8e0-623b9071339d",

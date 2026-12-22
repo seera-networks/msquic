@@ -6318,4 +6318,331 @@ QuicTestServerLostAddressWithoutMultipath(
 #endif
 }
 
+#if DEBUG
+//
+// Counts the connection's paths whose local address is this one, whatever port
+// the path's end of it carries. The injected snapshot names addresses and the
+// path names an endpoint, so this is the comparison the reconciler itself
+// makes.
+//
+static uint32_t
+PathCountOnLocalAddress(
+    MsQuicConnection& Conn,
+    const QUIC_ADDR* Local
+    )
+{
+    QUIC_TEST_PATH_ADDRESSES Addresses[QUIC_MAX_PATH_COUNT];
+    const uint32_t Count =
+        ReconcilerPathAddresses(Conn, Addresses, QUIC_MAX_PATH_COUNT);
+    uint32_t Matches = 0;
+    for (uint32_t i = 0; i < Count; ++i) {
+        if (QuicAddrCompareIp(&Addresses[i].LocalAddress, Local)) {
+            Matches++;
+        }
+    }
+    return Matches;
+}
+
+static bool
+WaitForNoPathOnLocalAddress(
+    MsQuicConnection& Conn,
+    const QUIC_ADDR* Local
+    )
+{
+    for (uint32_t i = 0; i < 100; ++i) {
+        if (PathCountOnLocalAddress(Conn, Local) == 0) {
+            return true;
+        }
+        CxPlatSleep(50);
+    }
+    return false;
+}
+#endif // DEBUG
+
+//
+// #248: the connection's first path, on an address the host no longer has.
+//
+// The sequence is the one the ISEKAI-link testbed produced -- an interface that
+// loses one address and gains another a second later -- reduced to what makes
+// it a bug. With multipath Paths[0] does not move, so the path whose address
+// went away is still the first path; AUTO keeps it at the moment the address
+// goes, because nothing is validated to promote yet, and before this nothing
+// came back to it once the reconciler had opened paths on the new address. The
+// path could then only leave through dead-path detection in loss detection --
+// DisconnectTimeoutMs after its oldest unacknowledged packet, and only if the
+// connection-wide timer happened to still be armed for it.
+//
+// Three injections, which are the three states that matter:
+//
+//  1. a snapshot the connection's own address is in, so that what follows is a
+//     removal of something in use rather than a difference against whatever the
+//     host happens to be configured with;
+//  2. a snapshot with neither the connection's address nor anything it could
+//     reach the server from. The pair leaves the table and the path is still
+//     the only place the connection can send, so it has to stay -- a host that
+//     is briefly offline is not a failure. This is the half that must not
+//     remove the path, and getting it wrong means an aborted connection rather
+//     than a kept one;
+//  3. a snapshot with a usable second address. Now the pass has somewhere to
+//     put a path, and the dead one can go: creation and removal in the same
+//     pass, which is why the removal step is asked a second time after it.
+//
+// DisconnectTimeoutMs is set far beyond the test's own patience so that dead
+// path detection cannot be what produces the result. Without the fix the path
+// stays for the whole run.
+//
+void
+QuicTestPathReconcilerRemovesLostInitialPath(
+    )
+{
+#if !DEBUG
+    //
+    // Needs the debug-only address injection and path readback.
+    //
+#else
+    PathTestContext ServerContext;
+    PathTestClientContext ClientContext;
+
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings ServerSettings;
+    ServerSettings.SetMultipathEnabled(true);
+    MsQuicConfiguration ServerConfiguration(
+        Registration, "MsQuicTest", ServerSettings, ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicSettings ClientSettings;
+    ClientSettings.SetMultipathEnabled(true);
+    ClientSettings.SetAddAddressMode(QUIC_ADD_ADDRESS_AUTO);
+    ClientSettings.SetDisconnectTimeoutMs(60000);
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest", ClientSettings, ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    MsQuicAutoAcceptListener Listener(
+        Registration, ServerConfiguration, PathTestContext::ConnCallback, &ServerContext);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+
+    QuicAddr ServerLocalAddr(QUIC_ADDRESS_FAMILY_INET);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(
+        Registration, CleanUpManual, PathTestClientContext::ClientCallback, &ClientContext);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+    Connection.SetShareUdpBinding();
+    TEST_QUIC_SUCCEEDED(
+        Connection.Start(
+            ClientConfiguration,
+            QUIC_ADDRESS_FAMILY_INET,
+            QUIC_TEST_LOOPBACK_FOR_AF(QUIC_ADDRESS_FAMILY_INET),
+            ServerLocalAddr.GetPort()));
+    TEST_TRUE(ClientContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(ServerContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_NOT_EQUAL(nullptr, ServerContext.Connection);
+    CxPlatSleep(100);
+
+    QuicAddr ClientLocalAddr;
+    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(ClientLocalAddr));
+    QUIC_ADDR ClientAddrNoPort = ClientLocalAddr.SockAddr;
+    QuicAddrSetPort(&ClientAddrNoPort, 0);
+
+    //
+    // A second address the connection could actually be carried by. Only 127/8
+    // offers one, so this is where the test skips.
+    //
+    QUIC_ADDR Alternate;
+    if (!AlternateLoopbackAddressForPathTest(&ClientLocalAddr.SockAddr, &Alternate)) {
+        return;
+    }
+
+    //
+    // An address no host under test has, so that the middle state is "nothing
+    // to send from" rather than whatever else the machine is configured with.
+    // TEST-NET-1 from RFC 5737, and not loopback, so the viability filter pairs
+    // it with nothing this connection could use.
+    //
+    QUIC_ADDR Unusable;
+    CxPlatZeroMemory(&Unusable, sizeof(Unusable));
+    TEST_TRUE(QuicAddrFromString("192.0.2.1", 0, &Unusable));
+
+    //
+    // 1. The baseline. The connection already has the one pair this produces,
+    // so nothing is created and nothing is removed.
+    //
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->SetParam(
+            nullptr,
+            QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE,
+            sizeof(ClientAddrNoPort),
+            &ClientAddrNoPort));
+    CxPlatSleep(250);
+    TEST_EQUAL(1u, PathCountOnLocalAddress(Connection, &ClientAddrNoPort));
+
+    //
+    // 2. Offline. The first path's pair leaves the table, and it is the only
+    // place left to send, so it stays and the connection lives.
+    //
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->SetParam(
+            nullptr,
+            QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE,
+            sizeof(Unusable),
+            &Unusable));
+    CxPlatSleep(500);
+    TEST_EQUAL(1u, PathCountOnLocalAddress(Connection, &ClientAddrNoPort));
+    TEST_FALSE(ClientContext.ShutdownEvent.WaitTimeout(100));
+
+    //
+    // 3. The replacement address appears. One pass now opens a path on it and
+    // the path whose address is gone can finally go.
+    //
+    ClientContext.PathRemovedEvent.Reset();
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->SetParam(
+            nullptr,
+            QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE,
+            sizeof(Alternate),
+            &Alternate));
+
+    TEST_TRUE(WaitForNoPathOnLocalAddress(Connection, &ClientAddrNoPort));
+    TEST_TRUE(ClientContext.PathRemovedEvent.WaitTimeout(TestWaitTimeout));
+
+    //
+    // And what it moved onto is the new address, not nothing: the connection is
+    // still up and still has a path.
+    //
+    TEST_TRUE(PathCountOnLocalAddress(Connection, &Alternate) >= 1);
+    TEST_FALSE(ClientContext.ShutdownEvent.WaitTimeout(100));
+    TEST_FALSE(ServerContext.ShutdownEvent.WaitTimeout(100));
+
+    Connection.Shutdown(QUIC_TEST_NO_ERROR);
+    TEST_TRUE(ClientContext.ShutdownEvent.WaitTimeout(TestWaitTimeout));
+#endif
+}
+
+//
+// The other half of #248's removal rule: the connection's first path goes when
+// the host stops offering its address, and not merely when the candidate table
+// stops holding its pair.
+//
+// A local address policy is the case that tells the two apart, and it is a
+// documented one -- QUIC_PARAM_CONN_ADD_LOCAL_ADDRESS_POLICY says a policy does
+// not override an address the application named before start. An excluded
+// address contributes no pairs at all, so with the weaker rule the path the
+// connection was built on would be abandoned the moment a policy named its
+// address and anywhere else was available to send. The table's silence is not
+// the same statement as the host's.
+//
+void
+QuicTestPathReconcilerKeepsPolicyExcludedInitialPath(
+    )
+{
+#if !DEBUG
+    //
+    // Needs the debug-only address injection and path readback.
+    //
+#else
+    PathTestContext ServerContext;
+    PathTestClientContext ClientContext;
+
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings ServerSettings;
+    ServerSettings.SetMultipathEnabled(true);
+    MsQuicConfiguration ServerConfiguration(
+        Registration, "MsQuicTest", ServerSettings, ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicSettings ClientSettings;
+    ClientSettings.SetMultipathEnabled(true);
+    ClientSettings.SetAddAddressMode(QUIC_ADD_ADDRESS_AUTO);
+    ClientSettings.SetDisconnectTimeoutMs(60000);
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest", ClientSettings, ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    MsQuicAutoAcceptListener Listener(
+        Registration, ServerConfiguration, PathTestContext::ConnCallback, &ServerContext);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+
+    QuicAddr ServerLocalAddr(QUIC_ADDRESS_FAMILY_INET);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(
+        Registration, CleanUpManual, PathTestClientContext::ClientCallback, &ClientContext);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+    Connection.SetShareUdpBinding();
+    TEST_QUIC_SUCCEEDED(
+        Connection.Start(
+            ClientConfiguration,
+            QUIC_ADDRESS_FAMILY_INET,
+            QUIC_TEST_LOOPBACK_FOR_AF(QUIC_ADDRESS_FAMILY_INET),
+            ServerLocalAddr.GetPort()));
+    TEST_TRUE(ClientContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(ServerContext.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_NOT_EQUAL(nullptr, ServerContext.Connection);
+    CxPlatSleep(100);
+
+    QuicAddr ClientLocalAddr;
+    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(ClientLocalAddr));
+    QUIC_ADDR ClientAddrNoPort = ClientLocalAddr.SockAddr;
+    QuicAddrSetPort(&ClientAddrNoPort, 0);
+
+    QUIC_ADDR Alternate;
+    if (!AlternateLoopbackAddressForPathTest(&ClientLocalAddr.SockAddr, &Alternate)) {
+        return;
+    }
+
+    //
+    // Both addresses, so that the connection has somewhere else to send. That
+    // is what makes the assertion below discriminating: with another usable
+    // path available, the only thing keeping the first path is the rule under
+    // test.
+    //
+    const QUIC_ADDR Both[] = { ClientAddrNoPort, Alternate };
+    TEST_QUIC_SUCCEEDED(
+        MsQuic->SetParam(
+            nullptr,
+            QUIC_PARAM_GLOBAL_TEST_INJECT_ADDRESS_CHANGE,
+            sizeof(Both),
+            Both));
+
+    bool HasSecond = false;
+    for (uint32_t i = 0; i < 100 && !HasSecond; ++i) {
+        CxPlatSleep(50);
+        HasSecond = PathCountOnLocalAddress(Connection, &Alternate) >= 1;
+    }
+    TEST_TRUE(HasSecond);
+
+    //
+    // Now the application says not to use the address its connection is on.
+    //
+    QUIC_LOCAL_ADDRESS_POLICY Policy;
+    CxPlatZeroMemory(&Policy, sizeof(Policy));
+    Policy.Address = &ClientAddrNoPort;
+    Policy.PrefixLength = 32;
+    Policy.Action = QUIC_LOCAL_ADDRESS_POLICY_EXCLUDE;
+    TEST_QUIC_SUCCEEDED(
+        Connection.SetParam(
+            QUIC_PARAM_CONN_ADD_LOCAL_ADDRESS_POLICY, sizeof(Policy), &Policy));
+
+    //
+    // The pair has left the table, and the path has not: the host still has the
+    // address, and the application named it before the connection started.
+    //
+    CxPlatSleep(500);
+    TEST_EQUAL(1u, PathCountOnLocalAddress(Connection, &ClientAddrNoPort));
+    TEST_FALSE(ClientContext.ShutdownEvent.WaitTimeout(100));
+
+    Connection.Shutdown(QUIC_TEST_NO_ERROR);
+    TEST_TRUE(ClientContext.ShutdownEvent.WaitTimeout(TestWaitTimeout));
+#endif
+}
+
 #endif // QUIC_API_ENABLE_PREVIEW_FEATURES

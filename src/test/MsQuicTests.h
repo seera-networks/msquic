@@ -255,6 +255,14 @@ QuicTestPathReconcilerKeepsApplicationPath(
     );
 
 void
+QuicTestPathReconcilerRemovesLostInitialPath(
+    );
+
+void
+QuicTestPathReconcilerKeepsPolicyExcludedInitialPath(
+    );
+
+void
 QuicTestTableMigration(
     );
 
