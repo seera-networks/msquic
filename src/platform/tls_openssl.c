@@ -3825,8 +3825,8 @@ CxPlatTlsGetRecordOverhead(
     )
 {
     UNREFERENCED_PARAMETER(TlsContext);
-    Overhead->MaxHeader = 5; // TLS record header is always 5 bytes
-    Overhead->MaxTrailer = 512; // Maximum possible trailer length for TLS 1.3 with AEAD ciphers
+    Overhead->MaxHeader = CXPLAT_TLS_MAX_RECORD_HEADER;
+    Overhead->MaxTrailer = CXPLAT_TLS_MAX_RECORD_TRAILER;
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)

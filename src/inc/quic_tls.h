@@ -388,6 +388,19 @@ typedef struct CXPLAT_TLS_RECORD_OVERHEAD {
 
 } CXPLAT_TLS_RECORD_OVERHEAD;
 
+//
+// What a TLS record can cost at most, for a caller that has to size a buffer
+// before the TLS library can say anything more precise. The header is fixed by
+// the protocol; the trailer is the worst case for TLS 1.3 with AEAD ciphers.
+//
+#define CXPLAT_TLS_MAX_RECORD_HEADER    5
+#define CXPLAT_TLS_MAX_RECORD_TRAILER   512
+
+//
+// The largest plaintext a TLS record may carry: 2^14, fixed by the protocol.
+//
+#define CXPLAT_TLS_MAX_RECORD_PAYLOAD   16384
+
 typedef
 _IRQL_requires_max_(PASSIVE_LEVEL)
 _Function_class_(CXPLAT_SEC_CONFIG_CREATE_COMPLETE)

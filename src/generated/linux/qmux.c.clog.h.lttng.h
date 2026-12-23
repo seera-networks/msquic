@@ -141,6 +141,29 @@ TRACEPOINT_EVENT(CLOG_QMUX_C, TcpDataReceived,
 
 
 /*----------------------------------------------------------
+// Decoder Ring for TcpSendFailed
+// [conn][%p] TCP send failed, 0x%x
+// QuicTraceLogConnInfo(
+        TcpSendFailed,
+        Connection,
+        "TCP send failed, 0x%x",
+        Status);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Status = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_QMUX_C, TcpSendFailed,
+    TP_ARGS(
+        const void *, arg1,
+        unsigned int, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
+        ctf_integer(unsigned int, arg3, arg3)
+    )
+)
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for TlsHandshakeData
 // [conn][%p] TLS handshake data ready to send, length=%u
 // QuicTraceLogConnVerbose(
@@ -339,10 +362,10 @@ TRACEPOINT_EVENT(CLOG_QMUX_C, ConnErrorStatus,
 // QuicTraceEvent(
             ConnError,
             "[conn][%p] ERROR, %s.",
-            Connection,
-            "Prohibited transport parameter for QMux");
-// arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = "Prohibited transport parameter for QMux" = arg3
+            QMux->Connection,
+            "Partial TLS handshake record longer than a record");
+// arg2 = arg2 = QMux->Connection = arg2
+// arg3 = arg3 = "Partial TLS handshake record longer than a record" = arg3
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_QMUX_C, ConnError,
     TP_ARGS(

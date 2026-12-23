@@ -107,6 +107,13 @@ QuicQMuxUninitialize(
         QMux->RecvBuffer = NULL;
     }
 
+    if (QMux->HandshakeBuffer != NULL) {
+        CXPLAT_FREE(QMux->HandshakeBuffer, QUIC_POOL_QMUX_HANDSHAKE_BUFFER);
+        QMux->HandshakeBuffer = NULL;
+        QMux->HandshakeBufferAllocLength = 0;
+        QMux->HandshakeBufferLength = 0;
+    }
+
     if (QMux->EarlyDataBuffer != NULL) {
         CXPLAT_FREE(QMux->EarlyDataBuffer, QUIC_POOL_QMUX_EARLY_DATA_BUFFER);
         QMux->EarlyDataBuffer = NULL;
@@ -261,9 +268,28 @@ QuicQMuxProcessHandshake(
         goto Exit;
     }
 
+    //
+    // One whole record's worth, so that TLS never has to be told to try again
+    // with a bigger buffer. Computed wide and checked, because a buffer this
+    // size has to fit in the uint16_t the datapath takes and a provider that
+    // reported something unreasonable would otherwise wrap into a small number
+    // rather than fail -- which is how #250 ended up with 77.
+    //
     CXPLAT_TLS_RECORD_OVERHEAD Overhead;
     CxPlatTlsGetRecordOverhead(QMux->TLS, &Overhead);
-    OutputBufferLength = (uint16_t)Overhead.MaxHeader + 16384 + (uint16_t)Overhead.MaxTrailer;
+    size_t RecordLength =
+        Overhead.MaxHeader + CXPLAT_TLS_MAX_RECORD_PAYLOAD + Overhead.MaxTrailer;
+    if (RecordLength > UINT16_MAX) {
+        Status = QUIC_STATUS_INTERNAL_ERROR;
+        QuicTraceEvent(
+            ConnErrorStatus,
+            "[conn][%p] ERROR, %u, %s.",
+            Connection,
+            Status,
+            "TLS record overhead too large to send");
+        goto Exit;
+    }
+    OutputBufferLength = (uint16_t)RecordLength;
     CXPLAT_SEND_CONFIG SendConfig = { &QMux->Route, OutputBufferLength, CXPLAT_ECN_NON_ECT, 0, CXPLAT_DSCP_CS0 };
 
     uint32_t BufferOffset = 0;
@@ -273,6 +299,7 @@ QuicQMuxProcessHandshake(
     QUIC_BUFFER* SendBuffers[3];
     QUIC_BUFFER OutputBuffers[3], OldOutputBuffers[3];
     uint32_t OutputBuffersCount = 0;
+    uint32_t PassesWithoutProgress = 0;
     uint32_t i;
 
     do {
@@ -324,6 +351,14 @@ QuicQMuxProcessHandshake(
         CxPlatCopyMemory(OldOutputBuffers, OutputBuffers, sizeof(OutputBuffers));
         QMux->ResultFlags &= ~(CXPLAT_TLS_RESULT_BUFFER_TOO_SMALL | CXPLAT_TLS_RESULT_DATA);
 
+        //
+        // How much of what has arrived is being offered. The first pass over
+        // received handshake data deliberately offers only half of it, so a
+        // pass that takes nothing is only conclusive once TLS has been shown
+        // everything there is.
+        //
+        const uint32_t OfferedThisPass = BufferConsumedLength;
+
         QMux->ResultFlags |=
             CxPlatTlsHandshake(
                 QMux->TLS,
@@ -351,9 +386,64 @@ QuicQMuxProcessHandshake(
             goto Exit;
         }
 
+        const uint32_t ConsumedThisPass = BufferConsumedLength;
+
         BufferOffset += BufferConsumedLength;
         BufferConsumedLength = BufferCapacity - BufferOffset;
         *BufferLength = BufferOffset;
+
+        //
+        // A pass that took nothing from the peer and gave nothing to the wire
+        // has not moved the handshake, and the loop would run it again
+        // unchanged. There are two reasons for one, and they end differently.
+        //
+        if (ConsumedThisPass == 0 && !(QMux->ResultFlags & CXPLAT_TLS_RESULT_DATA)) {
+            if (!(QMux->ResultFlags & CXPLAT_TLS_RESULT_BUFFER_TOO_SMALL) &&
+                OfferedThisPass >= BufferConsumedLength) {
+                //
+                // TLS saw everything that has arrived, read as much as it
+                // could, and is waiting for the rest of a record. Stop here:
+                // *BufferLength tells the caller how much was taken, and the
+                // caller keeps the remainder for the segment that completes
+                // it. Schannel answers this way whenever the record is short
+                // (SEC_E_INCOMPLETE_MESSAGE consumes nothing), which is why
+                // the pass that offers half the buffer must not be taken for
+                // an answer.
+                //
+                break;
+            }
+            //
+            // Otherwise the pass is worth repeating -- the next one offers the
+            // whole buffer, or another output buffer for TLS to write into,
+            // which the loop grants at most ARRAYSIZE(OutputBuffers) times
+            // before flushing and starting the count over. So allow a flush's
+            // worth, and treat anything past that as the output buffer being
+            // too small for anything TLS has to say, which no number of
+            // retries will change. Without this the loop never ends: #250 spun
+            // 180,000 times on a 77-byte buffer, writing a piece of the
+            // handshake to the socket on every pass, until the test gave up 60
+            // seconds later.
+            //
+            if (++PassesWithoutProgress > ARRAYSIZE(OutputBuffers) + 1) {
+                Status = QUIC_STATUS_INTERNAL_ERROR;
+                QuicTraceEvent(
+                    ConnErrorStatus,
+                    "[conn][%p] ERROR, %u, %s.",
+                    Connection,
+                    Status,
+                    "TLS handshake made no progress");
+                if (DataType == CXPLAT_TLS_CRYPTO_DATA) {
+                    QuicConnCloseLocally(
+                        Connection,
+                        QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
+                        (uint64_t)Status,
+                        NULL);
+                }
+                goto Exit;
+            }
+        } else {
+            PassesWithoutProgress = 0;
+        }
 
         if ((QMux->ResultFlags & CXPLAT_TLS_RESULT_DATA)) {
             // TLS has produced data to be sent. Update the output buffers.
@@ -388,6 +478,93 @@ Exit:
         }
     }
     return Status;
+}
+
+
+//
+// The most a partial record can be: one record's worth. TLS consumes whole
+// records, so what is left over when it stops is the front of the one it could
+// not read yet, and anything longer than a record means the stream is not what
+// TLS said it was.
+//
+#define QUIC_QMUX_MAX_HANDSHAKE_RECORD \
+    (CXPLAT_TLS_MAX_RECORD_HEADER + \
+     CXPLAT_TLS_MAX_RECORD_PAYLOAD + \
+     CXPLAT_TLS_MAX_RECORD_TRAILER)
+
+//
+// Makes room for RequiredLength bytes in the handshake buffer, keeping what is
+// already in it. Only ever called to make room for bytes that came off the
+// socket: a tail taken from this buffer is by definition already inside it, so
+// that path never grows and never has to worry about the old allocation it is
+// still reading from.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+static
+BOOLEAN
+QuicQMuxGrowHandshakeBuffer(
+    _In_ QUIC_QMUX* QMux,
+    _In_ uint32_t RequiredLength
+    )
+{
+    if (RequiredLength <= QMux->HandshakeBufferAllocLength) {
+        return TRUE;
+    }
+
+    uint8_t* NewBuffer =
+        CXPLAT_ALLOC_NONPAGED(RequiredLength, QUIC_POOL_QMUX_HANDSHAKE_BUFFER);
+    if (NewBuffer == NULL) {
+        QuicTraceEvent(
+            AllocFailure,
+            "Allocation of '%s' failed. (%llu bytes)",
+            "QMux handshake buffer",
+            RequiredLength);
+        return FALSE;
+    }
+
+    if (QMux->HandshakeBufferLength > 0) {
+        CxPlatCopyMemory(NewBuffer, QMux->HandshakeBuffer, QMux->HandshakeBufferLength);
+    }
+    if (QMux->HandshakeBuffer != NULL) {
+        CXPLAT_FREE(QMux->HandshakeBuffer, QUIC_POOL_QMUX_HANDSHAKE_BUFFER);
+    }
+    QMux->HandshakeBuffer = NewBuffer;
+    QMux->HandshakeBufferAllocLength = RequiredLength;
+    return TRUE;
+}
+
+//
+// Keeps the bytes TLS did not consume, so that the next segment can be
+// appended to them and the record read as a whole.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+static
+BOOLEAN
+QuicQMuxKeepPartialHandshakeRecord(
+    _In_ QUIC_QMUX* QMux,
+    _In_reads_bytes_(Length)
+        const uint8_t* Data,
+    _In_ uint32_t Length
+    )
+{
+    if (Length > QUIC_QMUX_MAX_HANDSHAKE_RECORD) {
+        QuicTraceEvent(
+            ConnError,
+            "[conn][%p] ERROR, %s.",
+            QMux->Connection,
+            "Partial TLS handshake record longer than a record");
+        return FALSE;
+    }
+    if (!QuicQMuxGrowHandshakeBuffer(QMux, Length)) {
+        return FALSE;
+    }
+    //
+    // Move, not copy: the usual case is a tail of this very buffer sliding
+    // back to its front.
+    //
+    CxPlatMoveMemory(QMux->HandshakeBuffer, Data, Length);
+    QMux->HandshakeBufferLength = Length;
+    return TRUE;
 }
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -1452,7 +1629,28 @@ QuicQMuxRecvData(
     while ((RecvData = RecvDataChain) != NULL) {
         RecvDataChain = (CXPLAT_RECV_DATA*)RecvData->Next;
 
-        uint32_t RecvDataLength = RecvData->BufferLength;
+        //
+        // What this segment has to be read as: itself, or appended to the
+        // front of a record that an earlier segment started.
+        //
+        const uint8_t* InputBuffer = RecvData->Buffer;
+        uint32_t InputLength = RecvData->BufferLength;
+        if (!QMux->TlsState.HandshakeComplete && QMux->HandshakeBufferLength > 0) {
+            uint32_t RequiredLength = QMux->HandshakeBufferLength + RecvData->BufferLength;
+            if (!QuicQMuxGrowHandshakeBuffer(QMux, RequiredLength)) {
+                Status = QUIC_STATUS_OUT_OF_MEMORY;
+                goto Error;
+            }
+            CxPlatCopyMemory(
+                QMux->HandshakeBuffer + QMux->HandshakeBufferLength,
+                RecvData->Buffer,
+                RecvData->BufferLength);
+            QMux->HandshakeBufferLength = RequiredLength;
+            InputBuffer = QMux->HandshakeBuffer;
+            InputLength = RequiredLength;
+        }
+
+        uint32_t RecvDataLength = InputLength;
         uint32_t RecvDataConsumedLength = RecvDataLength;
         uint32_t RecvDataOffset = 0;
         if (!QMux->TlsState.HandshakeComplete) {
@@ -1462,7 +1660,7 @@ QuicQMuxRecvData(
                 QuicQMuxProcessHandshake(
                     QMux,
                     CXPLAT_TLS_CRYPTO_DATA,
-                    RecvData->Buffer,
+                    InputBuffer,
                     &RecvDataConsumedLength);
             if (QUIC_FAILED(Status)) {
                 QuicTraceEvent(
@@ -1475,6 +1673,38 @@ QuicQMuxRecvData(
             }
             RecvDataOffset += RecvDataConsumedLength;
             RecvDataConsumedLength = RecvDataLength - RecvDataOffset;
+            //
+            // Bytes left over with the handshake still unfinished are the
+            // front of a record whose tail has not arrived. Keep them for the
+            // next segment: handing them to TLS again as they are would get
+            // the same answer, and dropping them -- which is what this did
+            // before #250 -- loses the start of the record, so the rest of the
+            // stream reads as garbage and the handshake fails on a flight that
+            // was merely split.
+            //
+            if (!QMux->TlsState.HandshakeComplete) {
+                if (RecvDataOffset == RecvDataLength) {
+                    QMux->HandshakeBufferLength = 0;
+                } else if (
+                    !QuicQMuxKeepPartialHandshakeRecord(
+                        QMux,
+                        InputBuffer + RecvDataOffset,
+                        RecvDataLength - RecvDataOffset)) {
+                    Status = QUIC_STATUS_INTERNAL_ERROR;
+                    QuicConnCloseLocally(
+                        Connection,
+                        QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
+                        (uint64_t)Status,
+                        NULL);
+                    goto Error;
+                }
+            } else {
+                //
+                // Whatever is left belongs to the stream the handshake just
+                // opened, and is read below from the same input.
+                //
+                QMux->HandshakeBufferLength = 0;
+            }
             if (QMux->ResultFlags & CXPLAT_TLS_RESULT_HANDSHAKE_COMPLETE) {
                 QuicTraceEvent(
                     ConnHandshakeComplete,
@@ -1580,7 +1810,7 @@ QuicQMuxRecvData(
                 QMux->ResultFlags =
                     CxPlatTlsDecrypt(
                         QMux->TLS,
-                        RecvData->Buffer + RecvDataOffset,
+                        InputBuffer + RecvDataOffset,
                         &RecvDataConsumedLength,
                         QMux->RecvBuffer + QMux->RecvBufferLength,
                         &RecvBufferAppendedLength);
@@ -1592,7 +1822,7 @@ QuicQMuxRecvData(
                         QuicQMuxProcessHandshake(
                             QMux,
                             CXPLAT_TLS_CRYPTO_DATA,
-                            RecvData->Buffer + RecvDataOffset,
+                            InputBuffer + RecvDataOffset,
                             &RecvDataConsumedLength);
                     if (QUIC_FAILED(Status)) {
                         goto Error;
@@ -1956,7 +2186,40 @@ QuicQMuxTcpSendComplete(
     )
 {
     UNREFERENCED_PARAMETER(Socket);
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Status);
     UNREFERENCED_PARAMETER(ByteCount);
+
+    if (QUIC_SUCCEEDED(Status)) {
+        return;
+    }
+
+    QUIC_QMUX* QMux = (QUIC_QMUX*)Context;
+    QUIC_CONNECTION* Connection = QMux->Connection;
+
+    //
+    // A send that failed has ended the connection -- WSAECONNABORTED or
+    // ECONNRESET says the peer is gone and nothing further will reach it. The
+    // datapath has been reporting this all along and the connection was never
+    // told, so a peer that vanished mid-handshake left the sender retrying
+    // into a dead socket until something else timed out: 14,956 attempts over
+    // 60 seconds in #250. Hand it to the same operation a TCP disconnect
+    // raises, since the outcome is the same and the connection's worker is
+    // where it has to be decided.
+    //
+    QuicTraceLogConnInfo(
+        TcpSendFailed,
+        Connection,
+        "TCP send failed, 0x%x",
+        Status);
+
+    QUIC_OPERATION* ConnOper =
+        QuicConnAllocOperation(Connection, QUIC_OPER_TYPE_TCP_DISCONNECT);
+    if (ConnOper != NULL) {
+        QuicConnQueueOper(Connection, ConnOper);
+    } else {
+        QuicTraceEvent(
+            AllocFailure,
+            "Allocation of '%s' failed. (%llu bytes)",
+            "Disconnect TCP operation",
+            0);
+    }
 }

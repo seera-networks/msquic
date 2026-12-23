@@ -4141,8 +4141,25 @@ CxPlatTlsGetRecordOverhead(
     _Out_ CXPLAT_TLS_RECORD_OVERHEAD* Overhead
     )
 {
+    //
+    // Schannel can only answer this once the context is established: before
+    // that the query fails with SEC_E_INVALID_HANDLE and leaves the structure
+    // untouched. Reporting what it did not write would be reporting whatever
+    // the stack happened to hold, so until the handshake completes report the
+    // protocol's own maxima instead -- which is all the other providers ever
+    // report. See #250: a caller sizing its send buffer from the uninitialized
+    // values got 77 bytes for it, too small for any record, and the handshake
+    // it was writing went out in pieces.
+    //
     SecPkgContext_StreamSizes Sizes;
-    QueryContextAttributes(&TlsContext->SchannelContext, SECPKG_ATTR_STREAM_SIZES, &Sizes);
+    SECURITY_STATUS SecStatus =
+        QueryContextAttributes(
+            &TlsContext->SchannelContext, SECPKG_ATTR_STREAM_SIZES, &Sizes);
+    if (SecStatus != SEC_E_OK) {
+        Overhead->MaxHeader = CXPLAT_TLS_MAX_RECORD_HEADER;
+        Overhead->MaxTrailer = CXPLAT_TLS_MAX_RECORD_TRAILER;
+        return;
+    }
     Overhead->MaxHeader = Sizes.cbHeader;
     Overhead->MaxTrailer = Sizes.cbTrailer;
 }
