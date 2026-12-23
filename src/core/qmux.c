@@ -287,6 +287,13 @@ QuicQMuxProcessHandshake(
             Connection,
             Status,
             "TLS record overhead too large to send");
+        if (DataType == CXPLAT_TLS_CRYPTO_DATA) {
+            QuicConnCloseLocally(
+                Connection,
+                QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
+                (uint64_t)Status,
+                NULL);
+        }
         goto Exit;
     }
     OutputBufferLength = (uint16_t)RecordLength;
@@ -482,15 +489,19 @@ Exit:
 
 
 //
-// The most a partial record can be: one record's worth. TLS consumes whole
-// records, so what is left over when it stops is the front of the one it could
-// not read yet, and anything longer than a record means the stream is not what
-// TLS said it was.
+// The most that may be held back between segments. This is a ceiling to keep a
+// peer that dribbles a prefix forever from growing the buffer without bound,
+// not a statement about record framing: Schannel answers
+// SEC_E_INCOMPLETE_MESSAGE by consuming *none* of what it was shown, so what
+// has to be kept and re-presented is everything offered so far, which spans
+// more than one record once a handshake message does -- a certificate chain
+// being the ordinary case. Four maximum-size records leaves room for that
+// while still bounding what one connection can hold.
 //
-#define QUIC_QMUX_MAX_HANDSHAKE_RECORD \
-    (CXPLAT_TLS_MAX_RECORD_HEADER + \
-     CXPLAT_TLS_MAX_RECORD_PAYLOAD + \
-     CXPLAT_TLS_MAX_RECORD_TRAILER)
+#define QUIC_QMUX_MAX_HANDSHAKE_BUFFER \
+    (4 * (CXPLAT_TLS_MAX_RECORD_HEADER + \
+          CXPLAT_TLS_MAX_RECORD_PAYLOAD + \
+          CXPLAT_TLS_MAX_RECORD_TRAILER))
 
 //
 // Makes room for RequiredLength bytes in the handshake buffer, keeping what is
@@ -541,24 +552,24 @@ QuicQMuxGrowHandshakeBuffer(
 
 //
 // Keeps the bytes TLS did not consume, so that the next segment can be
-// appended to them and the record read as a whole.
+// appended to them and the whole offered again.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 static
 BOOLEAN
-QuicQMuxKeepPartialHandshakeRecord(
+QuicQMuxKeepUnconsumedHandshakeData(
     _In_ QUIC_QMUX* QMux,
     _In_reads_bytes_(Length)
         const uint8_t* Data,
     _In_ uint32_t Length
     )
 {
-    if (Length > QUIC_QMUX_MAX_HANDSHAKE_RECORD) {
+    if (Length > QUIC_QMUX_MAX_HANDSHAKE_BUFFER) {
         QuicTraceEvent(
             ConnError,
             "[conn][%p] ERROR, %s.",
             QMux->Connection,
-            "Partial TLS handshake record longer than a record");
+            "Unconsumed TLS handshake data over the buffer ceiling");
         return FALSE;
     }
     if (!QuicQMuxGrowHandshakeBuffer(QMux, Length)) {
@@ -1686,18 +1697,18 @@ QuicQMuxRecvData(
             RecvDataConsumedLength = RecvDataLength - RecvDataOffset;
             //
             // Bytes left over with the handshake still unfinished are the
-            // front of a record whose tail has not arrived. Keep them for the
-            // next segment: handing them to TLS again as they are would get
-            // the same answer, and dropping them -- which is what this did
-            // before #250 -- loses the start of the record, so the rest of the
-            // stream reads as garbage and the handshake fails on a flight that
-            // was merely split.
+            // front of something TLS cannot read yet. Keep them for the next
+            // segment: handing them over again as they are would get the same
+            // answer, and dropping them -- which is what this did before #250
+            // -- loses the start of a record, so the rest of the stream reads
+            // as garbage and the handshake fails on a flight that was merely
+            // split.
             //
             if (!QMux->TlsState.HandshakeComplete) {
                 if (RecvDataOffset == RecvDataLength) {
                     QMux->HandshakeBufferLength = 0;
                 } else if (
-                    !QuicQMuxKeepPartialHandshakeRecord(
+                    !QuicQMuxKeepUnconsumedHandshakeData(
                         QMux,
                         InputBuffer + RecvDataOffset,
                         RecvDataLength - RecvDataOffset)) {
@@ -2200,6 +2211,15 @@ QuicQMuxTcpSendComplete(
     UNREFERENCED_PARAMETER(ByteCount);
 
     if (QUIC_SUCCEEDED(Status)) {
+        return;
+    }
+
+    if (Context == NULL) {
+        //
+        // QuicQMuxTcpAccept leaves the client context unset when the listener
+        // rejects the connection, and the datapath keeps the socket, so a send
+        // on it can complete with nothing to notify.
+        //
         return;
     }
 
