@@ -159,6 +159,26 @@ tracepoint(CLOG_QMUX_C, TcpDataReceived , arg1, arg3, arg4);\
 
 
 /*----------------------------------------------------------
+// Decoder Ring for TcpSendFailed
+// [conn][%p] TCP send failed, 0x%x
+// QuicTraceLogConnInfo(
+        TcpSendFailed,
+        Connection,
+        "TCP send failed, 0x%x",
+        Status);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Status = arg3
+----------------------------------------------------------*/
+#ifndef _clog_4_ARGS_TRACE_TcpSendFailed
+#define _clog_4_ARGS_TRACE_TcpSendFailed(uniqueId, arg1, encoded_arg_string, arg3)\
+tracepoint(CLOG_QMUX_C, TcpSendFailed , arg1, arg3);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for TlsHandshakeData
 // [conn][%p] TLS handshake data ready to send, length=%u
 // QuicTraceLogConnVerbose(
@@ -329,10 +349,10 @@ tracepoint(CLOG_QMUX_C, ConnErrorStatus , arg2, arg3, arg4);\
 // QuicTraceEvent(
             ConnError,
             "[conn][%p] ERROR, %s.",
-            Connection,
-            "Prohibited transport parameter for QMux");
-// arg2 = arg2 = Connection = arg2
-// arg3 = arg3 = "Prohibited transport parameter for QMux" = arg3
+            QMux->Connection,
+            "Unconsumed TLS handshake data over the buffer ceiling");
+// arg2 = arg2 = QMux->Connection = arg2
+// arg3 = arg3 = "Unconsumed TLS handshake data over the buffer ceiling" = arg3
 ----------------------------------------------------------*/
 #ifndef _clog_4_ARGS_TRACE_ConnError
 #define _clog_4_ARGS_TRACE_ConnError(uniqueId, encoded_arg_string, arg2, arg3)\

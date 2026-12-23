@@ -14787,6 +14787,22 @@
       ],
       "macroName": "QuicTraceLogConnInfo"
     },
+    "TcpSendFailed": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] TCP send failed, 0x%x",
+      "UniqueId": "TcpSendFailed",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "x",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
     "TestCaseEnd": {
       "ModuleProperites": {},
       "TraceString": "[test] END %s",
@@ -21058,6 +21074,11 @@
         "UniquenessHash": "87fad627-6efa-61f9-2421-702aeab09868",
         "TraceID": "TcpDisconnected",
         "EncodingString": "[conn][%p] TCP disconnected"
+      },
+      {
+        "UniquenessHash": "97c5537b-0841-ad36-f7be-03eecfd2ed0b",
+        "TraceID": "TcpSendFailed",
+        "EncodingString": "[conn][%p] TCP send failed, 0x%x"
       },
       {
         "UniquenessHash": "b79cc8df-4d28-f459-11b2-ba8160512a09",

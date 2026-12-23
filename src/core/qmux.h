@@ -62,6 +62,19 @@ typedef struct QUIC_QMUX {
     uint32_t RecvBufferLength;
 
     //
+    // The front of a TLS record that arrived without the rest of it. TCP is a
+    // stream, so a handshake flight may be split across segments wherever the
+    // sender's writes or the network put the boundary, and TLS can only act on
+    // a whole record: it reports that it consumed nothing and waits. Those
+    // bytes are kept here and the next segment is appended to them, which is
+    // the same thing RecvBuffer does for the records inside the decrypted
+    // stream once the handshake is done.
+    //
+    uint8_t* HandshakeBuffer;
+    uint32_t HandshakeBufferAllocLength;
+    uint32_t HandshakeBufferLength;
+
+    //
     // Sequence numbers for QX_PING frames.
     // The next ping sequence number to send, and the last one received from the peer.
     //
