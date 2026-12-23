@@ -164,7 +164,6 @@ TEST(SettingsTest, TestAllSettingsFieldsSet)
     SETTINGS_FEATURE_SET_TEST(OneWayDelayEnabled, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(NetStatsEventEnabled, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(StreamMultiReceiveEnabled, QuicSettingsSettingsToInternal);
-    SETTINGS_FEATURE_SET_TEST(ServerMigrationEnabled, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(AddAddressMode, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(IgnoreUnreachable, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(MultipathEnabled, QuicSettingsSettingsToInternal);
@@ -174,8 +173,10 @@ TEST(SettingsTest, TestAllSettingsFieldsSet)
     SETTINGS_FEATURE_SET_TEST(LocalAddressChangeMode, QuicSettingsSettingsToInternal);
     SETTINGS_FEATURE_SET_TEST(AutoMigrationHoldDownMs, QuicSettingsSettingsToInternal);
 
-    // Bias field count on behalf of erstwhile ReservedRioEnabled
-    FieldCount++;
+    // Bias field count on behalf of the erstwhile ReservedRioEnabled and
+    // ReservedServerMigrationEnabled, whose bits are kept so that the flags
+    // either side of them do not move.
+    FieldCount += 2;
 
     Settings.IsSetFlags = 0;
     Settings.IsSet.RESERVED = ~Settings.IsSet.RESERVED;
@@ -265,7 +266,6 @@ TEST(SettingsTest, TestAllSettingsFieldsGet)
     SETTINGS_FEATURE_GET_TEST(OneWayDelayEnabled, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(NetStatsEventEnabled, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(StreamMultiReceiveEnabled, QuicSettingsGetSettings);
-    SETTINGS_FEATURE_GET_TEST(ServerMigrationEnabled, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(AddAddressMode, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(IgnoreUnreachable, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(MultipathEnabled, QuicSettingsGetSettings);
@@ -275,8 +275,10 @@ TEST(SettingsTest, TestAllSettingsFieldsGet)
     SETTINGS_FEATURE_GET_TEST(LocalAddressChangeMode, QuicSettingsGetSettings);
     SETTINGS_FEATURE_GET_TEST(AutoMigrationHoldDownMs, QuicSettingsGetSettings);
 
-    // Bias field count on behalf of erstwhile ReservedRioEnabled
-    FieldCount++;
+    // Bias field count on behalf of the erstwhile ReservedRioEnabled and
+    // ReservedServerMigrationEnabled, whose bits are kept so that the flags
+    // either side of them do not move.
+    FieldCount += 2;
 
     Settings.IsSetFlags = 0;
     Settings.IsSet.RESERVED = ~Settings.IsSet.RESERVED;

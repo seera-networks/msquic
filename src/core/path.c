@@ -35,8 +35,6 @@ QuicPathInitialize(
     //
     Path->Origin = (uint8_t)Origin;
     Path->InUse = TRUE;
-    Path->RemoteAddressSequenceNumberValid = FALSE;
-    Path->RemoteAddressSequenceNumber = QUIC_VAR_INT_MAX;
     //
     // Every new path wants its observed address reported, and the connection
     // flag has to go up with it or nothing will look. Raised here, at the one
@@ -858,8 +856,7 @@ QuicConnGetPathForPacket(
         return NULL;
     }
 
-    if (!((QuicConnIsClient(Connection) && Connection->State.ServerMigrationNegotiated) ||
-          (QuicConnIsServer(Connection) && !Connection->State.ServerMigrationNegotiated))) {
+    if (!QuicConnIsServer(Connection)) {
         // Client doesn't create a new path.
         QuicPathIDRelease(PathID, QUIC_PATHID_REF_LOOKUP);
         return NULL;

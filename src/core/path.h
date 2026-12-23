@@ -157,11 +157,6 @@ typedef struct QUIC_PATH {
     BOOLEAN SendObservedAddress : 1;
 
     //
-    // Indicates whether the remote address sequence number is valid.
-    //
-    BOOLEAN RemoteAddressSequenceNumberValid : 1;
-
-    //
     // A draft-kozuka-quic-stateless-punch request is queued for this path:
     // the client asking the server to send a packet towards PunchClientAddress
     // from this path's remote address, so the NAT in front of the client opens
@@ -222,8 +217,6 @@ typedef struct QUIC_PATH {
     // The network route.
     //
     CXPLAT_ROUTE Route;
-
-    QUIC_VAR_INT RemoteAddressSequenceNumber;
 
     //
     // Where the server should send its punch packet: this client's address as

@@ -414,11 +414,11 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, AutoRemoveOldRoutePathFailed,
 
 /*----------------------------------------------------------
 // Decoder Ring for AutoMigrationUnavailableMode
-// [conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated
+// [conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing on a server
 // QuicTraceLogConnWarning(
                 AutoMigrationUnavailableMode,
                 Connection,
-                "QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated");
+                "QUIC_ADD_ADDRESS_AUTO does nothing on a server");
 // arg1 = arg1 = Connection = arg1
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_CONNECTION_C, AutoMigrationUnavailableMode,
@@ -2528,9 +2528,9 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, UdpRecvDeferred,
 // Decoder Ring for IndicateNotifyRemoteAddressAdded
 // [conn][%p] Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED
 // QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressAdded,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
+        IndicateNotifyRemoteAddressAdded,
+        Connection,
+        "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_ADDED");
 // arg1 = arg1 = Connection = arg1
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_CONNECTION_C, IndicateNotifyRemoteAddressAdded,
@@ -2722,25 +2722,6 @@ TRACEPOINT_EVENT(CLOG_CONNECTION_C, AlternativeAddressStale,
 // arg1 = arg1 = Connection = arg1
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_CONNECTION_C, IndicateNotifyRemoteAddressRemovedAlt,
-    TP_ARGS(
-        const void *, arg1), 
-    TP_FIELDS(
-        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
-    )
-)
-
-
-
-/*----------------------------------------------------------
-// Decoder Ring for IndicateNotifyRemoteAddressRemoved
-// [conn][%p] Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED
-// QuicTraceLogConnVerbose(
-            IndicateNotifyRemoteAddressRemoved,
-            Connection,
-            "Indicating QUIC_CONNECTION_EVENT_NOTIFY_REMOTE_ADDRESS_REMOVED");
-// arg1 = arg1 = Connection = arg1
-----------------------------------------------------------*/
-TRACEPOINT_EVENT(CLOG_CONNECTION_C, IndicateNotifyRemoteAddressRemoved,
     TP_ARGS(
         const void *, arg1), 
     TP_FIELDS(

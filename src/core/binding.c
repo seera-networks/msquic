@@ -1435,9 +1435,17 @@ QuicBindingCreateConnection(
     Bound->SequenceNumber = QUIC_VAR_INT_MAX;
     Bound->SequenceNumberValid = FALSE;
     Bound->ObservedAddressSet = FALSE;
-    Bound->SendAddAddress = FALSE;
     Bound->Removing = FALSE;
-    Bound->SendRemoveAddress = FALSE;
+    //
+    // The allocation above is not zeroed and every field here is set by hand,
+    // so these two need a value as much as the ones that have one. The
+    // acknowledgement path reads the sequence number for any entry marked
+    // Removing, and the ALTERNATIVE_ADDRESS writer reads the preference bit
+    // for every address it puts in the frame, which is to say for this entry
+    // as soon as the application gives it an observed address.
+    //
+    Bound->WithdrawnAtAltSequenceNumber = 0;
+    Bound->PreferredToCurrentPath = FALSE;
     Bound->Binding = Binding;
 
     CxPlatListInsertTail(&NewConnection->BoundAddresses, &Bound->Link);

@@ -4,9 +4,9 @@ A fork of [MsQuic](https://github.com/microsoft/msquic), maintained by
 [SEERA Networks](https://github.com/seera-networks).
 
 It adds client-initiated connection migration and the QUIC extensions built on
-top of it — multipath, NAT traversal, address discovery, server-initiated
-migration — and QMux, which carries the same streams and datagrams over TLS on
-TCP for networks that will not pass QUIC. None of this is available in upstream
+top of it — multipath, NAT traversal, address discovery — and QMux, which
+carries the same streams and datagrams over TLS on TCP for networks that will
+not pass QUIC. None of this is available in upstream
 MsQuic today.
 
 Everything else is upstream MsQuic: same API, same build, same MIT license.
@@ -39,9 +39,7 @@ If that happens, use upstream.
 | Client Initiated Migration | [RFC 9000 §9](https://www.rfc-editor.org/rfc/rfc9000#section-9) | [PR #4218](https://github.com/microsoft/msquic/pull/4218), open |
 | Multipath | [RFC 10069](https://www.rfc-editor.org/rfc/rfc10069.html) | [PR #4724](https://github.com/microsoft/msquic/pull/4724), open |
 | Address Discovery | [draft-ietf-quic-address-discovery](https://tools.ietf.org/html/draft-ietf-quic-address-discovery/) | not upstream |
-| Server Initiated Migration | [draft-kozuka-quic-server-migration](https://datatracker.ietf.org/doc/html/draft-kozuka-quic-server-migration/) | not upstream |
 | NAT Traversal | [draft-kozuka-quic-stateless-punch](https://datatracker.ietf.org/doc/html/draft-kozuka-quic-stateless-punch/), with [draft-munizaga-quic-alternative-server-address](https://datatracker.ietf.org/doc/html/draft-munizaga-quic-alternative-server-address/) | not upstream |
-| Peer Address Advertisement | [draft-seemann-quic-nat-traversal](https://datatracker.ietf.org/doc/html/draft-seemann-quic-nat-traversal/) | not upstream |
 | QMux | [draft-ietf-quic-qmux](https://datatracker.ietf.org/doc/html/draft-ietf-quic-qmux/) | not upstream |
 
 There are no other intentional behavioural differences. If you find one that is
@@ -70,11 +68,11 @@ that frame carries.
 That replaced the `PUNCH_ME_NOW` frames of
 [draft-seemann-quic-nat-traversal](https://datatracker.ietf.org/doc/html/draft-seemann-quic-nat-traversal/),
 which paired a request to an advertised address by a per-address sequence
-number the single advertised set cannot express. Those codepoints are retired.
-What remains of that draft here is `ADD_ADDRESS` and `REMOVE_ADDRESS`, which is
-how a peer's addresses arrive when the alternative address extension was not
-negotiated -- with server-initiated migration, for instance, where the server
-drives path creation and a client has no business adding paths of its own.
+number the single advertised set cannot express. Nothing of that draft is left:
+its `ADD_ADDRESS` and `REMOVE_ADDRESS` frames were how a peer's addresses
+arrived where the alternative address extension had not been negotiated, and
+they went in #256 along with server-initiated migration, the one configuration
+that still needed them. All four codepoints are retired.
 
 Which of it a connection uses is one setting, `AddAddressMode`: `AUTO` tracks
 both ends' addresses and manages paths to match, `NAT_TRAVERSAL` opens a path

@@ -175,10 +175,9 @@ typedef QUIC_VAR_INT QUIC_FRAME_TYPE;
     /* 0x2f6 to 0x9f81a5 are unused currently */
 #define QUIC_FRAME_OBSERVED_ADDRESS_V4  ((QUIC_FRAME_TYPE)0x9f81a6ULL)
 #define QUIC_FRAME_OBSERVED_ADDRESS_V6  ((QUIC_FRAME_TYPE)0x9f81a7ULL)
-#define QUIC_FRAME_ADD_ADDRESS_V4       ((QUIC_FRAME_TYPE)0x3d7e90LL)
-#define QUIC_FRAME_ADD_ADDRESS_V6       ((QUIC_FRAME_TYPE)0x3d7e91LL)
+/* 0x3d7e90 and 0x3d7e91 were ADD_ADDRESS_V4/V6, retired in #256 */
 /* 0x3d7e92 and 0x3d7e93 were PUNCH_ME_NOW_V4/V6, retired in #173 */
-#define QUIC_FRAME_REMOVE_ADDRESS       ((QUIC_FRAME_TYPE)0x3d7e94LL)
+/* 0x3d7e94 was REMOVE_ADDRESS, retired in #256 */
 
 //
 // draft-kozuka-quic-stateless-punch. The client names both halves of a
@@ -250,8 +249,6 @@ CXPLAT_STATIC_ASSERT(
       X == QUIC_FRAME_RELIABLE_RESET_STREAM || \
       X == QUIC_FRAME_TIMESTAMP || \
       X == QUIC_FRAME_OBSERVED_ADDRESS_V4 || X == QUIC_FRAME_OBSERVED_ADDRESS_V6 || \
-     (X >= QUIC_FRAME_ADD_ADDRESS_V4 && X <= QUIC_FRAME_ADD_ADDRESS_V6) || \
-      X == QUIC_FRAME_REMOVE_ADDRESS || \
      (X >= QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V4 && \
       X <= QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V6) || \
       X == QUIC_FRAME_ALTERNATIVE_ADDRESS || \
@@ -1213,38 +1210,6 @@ QuicObservedAddressFrameDecode(
     );
 
 //
-// QUIC_FRAME_ADD_ADDRESS Encoding/Decoding
-//
-
-typedef struct QUIC_ADD_ADDRESS_EX {
-
-    QUIC_VAR_INT SequenceNumber;
-    QUIC_ADDR Address;
-
-} QUIC_ADD_ADDRESS_EX;
-
-_Success_(return != FALSE)
-BOOLEAN
-QuicAddAddressFrameEncode(
-    _In_ const QUIC_ADD_ADDRESS_EX * const Frame,
-    _Inout_ uint16_t* Offset,
-    _In_ uint16_t BufferLength,
-    _Out_writes_to_(BufferLength, *Offset)
-        uint8_t* Buffer
-    );
-
-_Success_(return != FALSE)
-BOOLEAN
-QuicAddAddressFrameDecode(
-    _In_ QUIC_FRAME_TYPE FrameType,
-    _In_ uint16_t BufferLength,
-    _In_reads_bytes_(BufferLength)
-        const uint8_t * const Buffer,
-    _Inout_ uint16_t* Offset,
-    _Out_ QUIC_ADD_ADDRESS_EX* Frame
-    );
-
-//
 // QUIC_FRAME_STATELESS_PUNCH_ME_NOW Encoding/Decoding
 //
 // draft-kozuka-quic-stateless-punch section 10:
@@ -1381,36 +1346,6 @@ QuicAlternativeAddressFrameDecode(
         const uint8_t * const Buffer,
     _Inout_ uint16_t* Offset,
     _Out_ QUIC_ALTERNATIVE_ADDRESS_EX* Frame
-    );
-
-//
-// QUIC_FRAME_REMOVE_ADDRESS Encoding/Decoding
-//
-
-typedef struct QUIC_REMOVE_ADDRESS_EX {
-
-    QUIC_VAR_INT SequenceNumber;
-
-} QUIC_REMOVE_ADDRESS_EX;
-
-_Success_(return != FALSE)
-BOOLEAN
-QuicRemoveAddressFrameEncode(
-    _In_ const QUIC_REMOVE_ADDRESS_EX * const Frame,
-    _Inout_ uint16_t* Offset,
-    _In_ uint16_t BufferLength,
-    _Out_writes_to_(BufferLength, *Offset)
-        uint8_t* Buffer
-    );
-
-_Success_(return != FALSE)
-BOOLEAN
-QuicRemoveAddressFrameDecode(
-    _In_ uint16_t BufferLength,
-    _In_reads_bytes_(BufferLength)
-        const uint8_t * const Buffer,
-    _Inout_ uint16_t* Offset,
-    _Out_ QUIC_REMOVE_ADDRESS_EX* Frame
     );
 
 typedef struct QX_TRANSPORT_PARAMETERS_EX {

@@ -69,7 +69,7 @@ typedef enum eSniNameType {
 #define QUIC_TP_ID_RELIABLE_RESET_ENABLED                   0x17f7586d2cb570   // varint
 #define QUIC_TP_ID_ENABLE_TIMESTAMP                         0x7158          // varint
 #define QUIC_TP_ID_OBSERVED_ADDRESS                         0x9f81a176      // varint
-#define QUIC_TP_ID_SERVER_MIGRATION                         0x3e764478      // N/A
+/* 0x3e764478 was SERVER_MIGRATION, retired with the extension in #256 */
 #define QUIC_TP_ID_INITIAL_MAX_PATH_ID                      0x3e // varint (RFC 10069)
 #define QUIC_TP_ID_ALTERNATIVE_ADDRESS                      0xff0969d85cULL // varint[] (draft-munizaga-quic-alternative-server-address-02)
 #define QUIC_TP_ID_STATELESS_PUNCH                          0x5eea9e7aULL   // empty (draft-kozuka-quic-stateless-punch, provisional)
@@ -916,12 +916,6 @@ QuicCryptoTlsEncodeTransportParameters(
                 QUIC_TP_ID_OBSERVED_ADDRESS,
                 QuicVarIntSize(TransportParams->ObservedAddressRole));
     }
-    if (TransportParams->Flags & QUIC_TP_FLAG_SERVER_MIGRATION) {
-        RequiredTPLen +=
-            TlsTransportParamLength(
-                QUIC_TP_ID_SERVER_MIGRATION,
-                0);
-    }
     if (TransportParams->Flags & QUIC_TP_FLAG_ALTERNATIVE_ADDRESS) {
         //
         // Zero length. The parameter's value lists the address types supported
@@ -1309,18 +1303,6 @@ QuicCryptoTlsEncodeTransportParameters(
             Connection,
             "TP: Observed Address (%u)",
             (uint32_t)TransportParams->ObservedAddressRole);
-    }
-    if (TransportParams->Flags & QUIC_TP_FLAG_SERVER_MIGRATION) {
-        TPBuf =
-            TlsWriteTransportParam(
-                QUIC_TP_ID_SERVER_MIGRATION,
-                0,
-                NULL,
-                TPBuf);
-        QuicTraceLogConnVerbose(
-            EncodeTPServerMigration,
-            Connection,
-            "TP: Server Migration");
     }
     if (TransportParams->Flags & QUIC_TP_FLAG_ALTERNATIVE_ADDRESS) {
         TPBuf =
@@ -2161,23 +2143,6 @@ QuicCryptoTlsDecodeTransportParameters( // NOLINT(readability-function-size, goo
             TransportParams->ObservedAddressRole = value;
             break;
         }
-
-        case QUIC_TP_ID_SERVER_MIGRATION:
-            if (Length != 0) {
-                QuicTraceEvent(
-                    ConnErrorStatus,
-                    "[conn][%p] ERROR, %u, %s.",
-                    Connection,
-                    Length,
-                    "Invalid length of QUIC_TP_ID_SERVER_MIGRATION");
-                goto Exit;
-            }
-            TransportParams->Flags |= QUIC_TP_FLAG_SERVER_MIGRATION;
-            QuicTraceLogConnVerbose(
-                DecodeTPServerMigration,
-                Connection,
-                "TP: Server Migration");
-            break;
 
         case QUIC_TP_ID_ALTERNATIVE_ADDRESS: {
             //

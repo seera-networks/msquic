@@ -1517,16 +1517,16 @@ namespace Microsoft.Quic
             }
         }
 
-        internal ulong ServerMigrationEnabled
+        internal ulong ReservedServerMigrationEnabled
         {
             get
             {
-                return Anonymous2.Anonymous.ServerMigrationEnabled;
+                return Anonymous2.Anonymous.ReservedServerMigrationEnabled;
             }
 
             set
             {
-                Anonymous2.Anonymous.ServerMigrationEnabled = value;
+                Anonymous2.Anonymous.ReservedServerMigrationEnabled = value;
             }
         }
 
@@ -2216,7 +2216,7 @@ namespace Microsoft.Quic
                 }
 
                 [NativeTypeName("uint64_t : 1")]
-                internal ulong ServerMigrationEnabled
+                internal ulong ReservedServerMigrationEnabled
                 {
                     get
                     {
@@ -2415,7 +2415,7 @@ namespace Microsoft.Quic
                 }
 
                 [NativeTypeName("uint64_t : 1")]
-                internal ulong ServerMigrationEnabled
+                internal ulong ReservedServerMigrationEnabled
                 {
                     get
                     {

@@ -521,7 +521,7 @@
     },
     "AutoMigrationUnavailableMode": {
       "ModuleProperites": {},
-      "TraceString": "[conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated",
+      "TraceString": "[conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing on a server",
       "UniqueId": "AutoMigrationUnavailableMode",
       "splitArgs": [
         {
@@ -16790,9 +16790,9 @@
         "EncodingString": "[conn][%p] QUIC_LOCAL_ADDRESS_CHANGE_AUTO does nothing with server migration negotiated"
       },
       {
-        "UniquenessHash": "10e68970-7f31-9ad2-6dc9-9f8451ca676f",
+        "UniquenessHash": "7ddec6c6-8128-03cd-6dfd-5b72f1ba7f42",
         "TraceID": "AutoMigrationUnavailableMode",
-        "EncodingString": "[conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing with server migration negotiated"
+        "EncodingString": "[conn][%p] QUIC_ADD_ADDRESS_AUTO does nothing on a server"
       },
       {
         "UniquenessHash": "0ac0c49e-31b3-c3d9-d969-d9916e3206b5",

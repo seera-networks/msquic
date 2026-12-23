@@ -961,7 +961,7 @@ typedef struct QUIC_SETTINGS {
             uint64_t XdpEnabled                             : 1;
             uint64_t QTIPEnabled                            : 1;
             uint64_t ReservedRioEnabled                     : 1;
-            uint64_t ServerMigrationEnabled                 : 1;
+            uint64_t ReservedServerMigrationEnabled         : 1;
             uint64_t AddAddressMode                         : 1;
             uint64_t IgnoreUnreachable                      : 1;
             uint64_t MultipathEnabled                       : 1;
@@ -1025,7 +1025,7 @@ typedef struct QUIC_SETTINGS {
             uint64_t XdpEnabled                : 1;
             uint64_t QTIPEnabled               : 1;
             uint64_t ReservedRioEnabled        : 1;
-            uint64_t ServerMigrationEnabled    : 1;
+            uint64_t ReservedServerMigrationEnabled : 1;
             uint64_t IgnoreUnreachable         : 1;
             uint64_t MultipathEnabled          : 1;
             uint64_t SendObservedAddressReports    : 1;

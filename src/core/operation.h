@@ -31,7 +31,6 @@ typedef enum QUIC_OPERATION_TYPE {
     QUIC_OPER_TYPE_TIMER_EXPIRED,       // A timer expired.
     QUIC_OPER_TYPE_TRACE_RUNDOWN,       // A trace rundown was triggered.
     QUIC_OPER_TYPE_ROUTE_COMPLETION,    // Process route completion event.
-    QUIC_OPER_TYPE_REMOVE_ADDRESS,      // Process remove address frame.
     QUIC_OPER_TYPE_RECONCILE_PATHS,     // Rebuild the table, then make paths follow it.
     QUIC_OPER_TYPE_LOCAL_ADDRESS_CHANGE,// Reconcile paths with the host's local addresses.
     QUIC_OPER_TYPE_FLUSH_TCP_RECV,      // Process queue of received TCP data.
@@ -276,9 +275,6 @@ typedef struct QUIC_OPERATION {
             uint32_t PathId;
             BOOLEAN Succeeded;
         } ROUTE;
-        struct {
-            QUIC_VAR_INT SequenceNumber;
-        } REMOVE_ADDRESS;
     };
 
 } QUIC_OPERATION;

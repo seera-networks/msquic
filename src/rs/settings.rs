@@ -223,8 +223,6 @@ impl Settings {
     define_settings_entry_bitflag2!(set_NetStatsEventEnabled);
     #[cfg(feature = "preview-api")]
     define_settings_entry_bitflag2!(set_StreamMultiReceiveEnabled);
-    #[cfg(feature = "preview-api")]
-    define_settings_entry_bitflag2!(set_ServerMigrationEnabled);
 
     pub fn set_AddAddressMode(mut self, value: AddAddressMode) -> Self {
         unsafe { self.inner.__bindgen_anon_1.IsSet.set_AddAddressMode(1) };
