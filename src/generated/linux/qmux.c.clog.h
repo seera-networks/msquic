@@ -350,9 +350,9 @@ tracepoint(CLOG_QMUX_C, ConnErrorStatus , arg2, arg3, arg4);\
             ConnError,
             "[conn][%p] ERROR, %s.",
             QMux->Connection,
-            "Partial TLS handshake record longer than a record");
+            "Unconsumed TLS handshake data over the buffer ceiling");
 // arg2 = arg2 = QMux->Connection = arg2
-// arg3 = arg3 = "Partial TLS handshake record longer than a record" = arg3
+// arg3 = arg3 = "Unconsumed TLS handshake data over the buffer ceiling" = arg3
 ----------------------------------------------------------*/
 #ifndef _clog_4_ARGS_TRACE_ConnError
 #define _clog_4_ARGS_TRACE_ConnError(uniqueId, encoded_arg_string, arg2, arg3)\
