@@ -523,6 +523,12 @@ QuicQMuxGrowHandshakeBuffer(
     }
 
     if (QMux->HandshakeBufferLength > 0) {
+        //
+        // What is kept always fits in the new buffer: this point is only
+        // reached when RequiredLength exceeds the current allocation, which
+        // is itself at least HandshakeBufferLength.
+        //
+        CXPLAT_DBG_ASSERT(QMux->HandshakeBufferLength <= RequiredLength);
         CxPlatCopyMemory(NewBuffer, QMux->HandshakeBuffer, QMux->HandshakeBufferLength);
     }
     if (QMux->HandshakeBuffer != NULL) {
@@ -1639,6 +1645,11 @@ QuicQMuxRecvData(
             uint32_t RequiredLength = QMux->HandshakeBufferLength + RecvData->BufferLength;
             if (!QuicQMuxGrowHandshakeBuffer(QMux, RequiredLength)) {
                 Status = QUIC_STATUS_OUT_OF_MEMORY;
+                QuicConnCloseLocally(
+                    Connection,
+                    QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
+                    (uint64_t)Status,
+                    NULL);
                 goto Error;
             }
             CxPlatCopyMemory(
