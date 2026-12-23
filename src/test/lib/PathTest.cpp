@@ -883,7 +883,15 @@ QuicTestAddressDiscovery(
         Connection = new(std::nothrow) MsQuicConnection(Registration, CleanUpManual, AddressDiscoveryTestContext::ConnCallback, ClientContext);
         TEST_QUIC_SUCCEEDED(Connection->GetInitStatus());
 
-        ClientLocalAddr.SetEphemeralPort();
+        //
+        // The observed address is this one with the port bumped, so the port
+        // has to leave room to bump it. SetEphemeralPort draws uniformly from
+        // 49152-65535 and IncrementPort asserts on 65535, so one draw in
+        // 16384 aborted the test (#254).
+        //
+        do {
+            ClientLocalAddr.SetEphemeralPort();
+        } while (ClientLocalAddr.GetPort() == 0xFFFF);
         TEST_QUIC_SUCCEEDED(Connection->SetParam(
             QUIC_PARAM_CONN_LOCAL_ADDRESS,
             sizeof(ClientLocalAddr.SockAddr),
