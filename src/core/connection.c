@@ -10533,12 +10533,11 @@ QuicConnAddBoundAddress(
         return QUIC_STATUS_INVALID_STATE;
     }
     //
-    // Only allow additional bound addresses when server migration is in a
-    // valid state for the endpoint role:
-    //   - Clients require successful negotiation before adding addresses.
-    //   - Servers must not add addresses once migration has been negotiated.
+    // The bound addresses are what a server advertises, and the only frame
+    // left that carries them is ALTERNATIVE_ADDRESS, which the draft makes
+    // server-to-client. A client keeps no such list: both entries are made
+    // here and on the accept path, so this guard is what makes that true.
     //
-
     if (QuicConnIsClient(Connection)) {
         return QUIC_STATUS_INVALID_STATE;
     }
@@ -10661,6 +10660,13 @@ QuicConnAddBoundAddress(
     // withdrawal was still in flight.
     //
     Bound->WithdrawnAtAltSequenceNumber = 0;
+    //
+    // Explicit for the same reason, and with more to go wrong: the writer
+    // reads it for every address it puts in the frame, so a set bit here is
+    // the server telling the client it would rather be reached at an address
+    // the application never asked to prefer.
+    //
+    Bound->PreferredToCurrentPath = FALSE;
 
     CxPlatListInsertTail(&Connection->BoundAddresses, &Bound->Link);
     Connection->BoundAddressesCount++;

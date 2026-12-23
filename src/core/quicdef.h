@@ -631,14 +631,6 @@ CXPLAT_STATIC_ASSERT(
 #define QUIC_DEFAULT_CONN_ID_GENERATION_DISABLED     FALSE
 
 //
-// The default settings for permitting server migration.
-//
-
-//
-// The concurrency limit for NAT traverse attempts.
-//
-
-//
 // The default settings for mode of processing added addresses.
 //
 #define QUIC_DEFAULT_ADD_ADDRESS_MODE                QUIC_ADD_ADDRESS_AUTO
