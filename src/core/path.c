@@ -364,10 +364,20 @@ QuicPathRemove(
         // Removing the active path while other paths exist. Whatever is
         // promoted has to be something QuicPathSetActive accepts and the
         // connection can actually send on: a path ID (QuicPathSetActive resets
-        // its congestion control), no close in progress, and a usable
-        // destination CID -- which is what QuicPathUpdateDestCid answers,
-        // assigning one from the path ID's store when the path has none yet.
-        // Prefer a peer validated path, take any of them otherwise.
+        // its congestion control), no close in progress, and a destination CID
+        // -- its own, or a replacement QuicPathUpdateDestCid draws from the
+        // path ID's store for one whose CID was retired. Prefer a peer
+        // validated path, take any of them otherwise.
+        //
+        // A path with no destination CID at all is skipped rather than asked
+        // about, because QuicPathUpdateDestCid answers TRUE for one: its path
+        // ID is new and the peer has not issued CIDs for it yet, and #196 has
+        // the sweep leave such a path alone to ask and wait rather than remove
+        // it. That is an answer about keeping a path, not about promoting one
+        // -- QuicPathSetActive ends in CXPLAT_DBG_ASSERT(DestCid != NULL), and
+        // promoting one without a CID asserted there in debug and in release
+        // left the connection sending on a path with nothing to address
+        // packets with.
         //
         // The two passes are upstream's: a CID is only drawn for a path that is
         // about to be promoted, so a candidate that loses to a peer validated
@@ -378,6 +388,7 @@ QuicPathRemove(
             for (size_t j = 1; j < PathSet->Count; ++j) {
                 QUIC_PATH* Candidate = &PathSet->Paths[j];
                 if (Candidate->PathID == NULL ||
+                    Candidate->DestCid == NULL ||
                     Candidate->LocalClose ||
                     Candidate->RemoteClose) {
                     continue;
@@ -411,10 +422,9 @@ QuicPathRemove(
             //
             // Without multipath there is exactly one active path and nothing
             // able to take over, so the connection has nowhere left to send.
-            // Other slots being occupied does not change that: a path with no
-            // path ID, or none the path ID can give a destination CID, cannot
-            // carry anything, which is exactly why the scan above passed over
-            // it.
+            // Other slots being occupied does not change that: each of them
+            // failed one of the conditions above, every one of which is
+            // something the connection needs before it can send.
             //
             // So this is the last *usable* path, and it is handled the way the
             // last path is -- close, and leave the array alone. Going on to
@@ -426,10 +436,11 @@ QuicPathRemove(
             //
             // The binding a caller released before calling is not a reason to
             // remove the slot regardless. CxPlatIsRouteReady answers FALSE for
-            // a path without one (#239, PathTest.RouteIsNotReadyWithoutABinding),
-            // so a flush later in the same operation batch finds nothing to
-            // send and leaves it alone -- which is what the Count == 1 case
-            // above has always relied on.
+            // a path that has none, whatever its route state says, so a flush
+            // later in the same operation batch finds nothing to send on it and
+            // leaves it alone. That is what the Count == 1 case above has
+            // always needed too, and it only became true of a resolved route
+            // along with this change: see the binding check there.
             //
             // QuicConnRemovePath handles its own version of this case by moving
             // the departing path's destination CID to the survivor instead,

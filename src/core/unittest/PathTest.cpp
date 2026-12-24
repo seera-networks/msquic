@@ -291,6 +291,30 @@ TEST_F(PathTest, RemoveFromFrontKeepsTheSlotWhenTheOtherPathHasNoCid)
     CXPLAT_FREE(RetiredCid, QUIC_POOL_CIDLIST);
 }
 
+//
+// And the third: a candidate with a path id but no destination CID at all.
+// QuicPathUpdateDestCid answers TRUE for one -- the #196 "the peer has not
+// issued CIDs for this path id yet" case, which is about not removing the path
+// rather than about promoting it -- so the scan used to pick it, and
+// QuicPathSetActive ends in CXPLAT_DBG_ASSERT(DestCid != NULL).
+//
+TEST_F(PathTest, RemoveFromFrontKeepsTheSlotWhenTheOtherPathHasNoDestCid)
+{
+    InitializePaths(2);
+    Connection.State.ClosedLocally = TRUE;
+
+    Connection.Paths.Paths[1].DestCid = nullptr;
+
+    ASSERT_FALSE(QuicPathRemove(&Connection, &Connection.Paths.Paths[0]));
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(0U, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_EQ(&Connection.Paths.Paths[0], QuicPathGetActive(&Connection.Paths));
+    ASSERT_EQ(1U, Connection.Paths.Paths[1].ID);
+    ASSERT_EQ(0U, Connection.Paths.PendingActivePathId);
+}
+
 TEST_F(PathTest, RemoveWhileIteratingBackward)
 {
     InitializePaths(4);
@@ -574,11 +598,13 @@ TEST_F(PathTest, RouteIsNotReadyWithoutABinding)
     Path->Binding = nullptr;
 
     //
-    // Resolved is answered before anything is dereferenced, so the question
-    // only arises for a route that still needs resolving.
+    // Every route state, including Resolved. A resolved route used to answer
+    // TRUE here, which is why #80 only ever showed on the datapaths that
+    // resolve routes for real -- on UDP the caller went on to dereference the
+    // binding it does not have.
     //
     Path->Route.State = RouteResolved;
-    ASSERT_TRUE(CxPlatIsRouteReady(&Connection, Path));
+    ASSERT_FALSE(CxPlatIsRouteReady(&Connection, Path));
 
     Path->Route.State = RouteUnresolved;
     ASSERT_FALSE(CxPlatIsRouteReady(&Connection, Path));
