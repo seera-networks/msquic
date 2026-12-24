@@ -311,9 +311,11 @@ QuicPathRemove(
     //
     // Taken here rather than next to the array shift below for two reasons:
     // the fallback promotion further down swaps this path's contents into
-    // another slot, after which Path no longer names it; and the last-path
-    // case returns early, keeping the slot valid for in-flight operations
-    // while the connection closes. Both still take the addresses away.
+    // another slot, after which Path no longer names it; and the two cases
+    // with nowhere to go -- no other path at all, and no other path able to
+    // take over -- return early, keeping the slot valid for in-flight
+    // operations while the connection closes. All of them still take the
+    // addresses away.
     //
     if (Path->LocalAddrAnnounced) {
         QuicTraceEvent(
@@ -346,8 +348,6 @@ QuicPathRemove(
         }
         return FALSE;
     }
-
-    BOOLEAN CloseWithNowhereToGo = FALSE;
 
     if (Index == 0 && !Connection->State.MultipathNegotiated) {
         CXPLAT_DBG_ASSERT(PathSet->Count > 1);
@@ -411,14 +411,25 @@ QuicPathRemove(
             //
             // Without multipath there is exactly one active path and nothing
             // able to take over, so the connection has nowhere left to send.
+            // Other slots being occupied does not change that: a path with no
+            // path ID, or none the path ID can give a destination CID, cannot
+            // carry anything, which is exactly why the scan above passed over
+            // it.
             //
-            // The removal still has to happen before closing, which is why the
-            // close is deferred to the end rather than taken here the way
-            // upstream does. Callers release this path's binding before calling
-            // whenever Count > 1 and rely on the slot being gone; returning
-            // early would leave an InUse, IsActive Paths[0] with a NULL binding
-            // for the rest of the operation batch, which a flush in that same
-            // batch would dereference.
+            // So this is the last *usable* path, and it is handled the way the
+            // last path is -- close, and leave the array alone. Going on to
+            // remove it instead shifts one of those unusable paths into slot 0,
+            // where it is neither active nor closing, and QuicPathGetActive
+            // asserts that cannot happen off multipath (#255). Nothing can
+            // honestly be promoted in its place: making a path with no path ID
+            // active would be a claim the connection can send on it.
+            //
+            // The binding a caller released before calling is not a reason to
+            // remove the slot regardless. CxPlatIsRouteReady answers FALSE for
+            // a path without one (#239, PathTest.RouteIsNotReadyWithoutABinding),
+            // so a flush later in the same operation batch finds nothing to
+            // send and leaves it alone -- which is what the Count == 1 case
+            // above has always relied on.
             //
             // QuicConnRemovePath handles its own version of this case by moving
             // the departing path's destination CID to the survivor instead,
@@ -430,7 +441,14 @@ QuicPathRemove(
                 "[conn][%p] ERROR, %s.",
                 Connection,
                 "No path to fall back to");
-            CloseWithNowhereToGo = TRUE;
+            if (!Connection->State.ClosedLocally) {
+                QuicConnCloseLocally(
+                    Connection,
+                    QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
+                    (uint64_t)QUIC_STATUS_UNREACHABLE,
+                    NULL);
+            }
+            return FALSE;
         }
     }
 
@@ -527,14 +545,6 @@ QuicPathRemove(
     if (!Connection->State.MultipathNegotiated &&
         PathSet->Paths[0].PathID != NULL) {
         PathSet->Paths[0].PathID->Path = &PathSet->Paths[0];
-    }
-
-    if (CloseWithNowhereToGo && !Connection->State.ClosedLocally) {
-        QuicConnCloseLocally(
-            Connection,
-            QUIC_CLOSE_INTERNAL_SILENT | QUIC_CLOSE_QUIC_STATUS,
-            (uint64_t)QUIC_STATUS_UNREACHABLE,
-            NULL);
     }
 
     return TRUE;
