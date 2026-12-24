@@ -10968,8 +10968,23 @@ QuicConnActivatePath(
         Param->RemoteAddress);
     if (Path != NULL) {
         if (!Connection->State.MultipathNegotiated) {
-            // If the path already exists, activate it.
-            QuicPathSetActive(Connection, Path->ID);
+            //
+            // If the path already exists, activate it -- unless it is already
+            // the active one, which is not an error and not work.
+            //
+            // QuicPathSetActive has a branch for being handed the path that is
+            // already in slot 0, for a slot 0 that is not active, and it
+            // asserts exactly that (!Path->IsActive). So asking for the path
+            // the connection is already on aborted a debug build (#260), and in
+            // release reset the congestion control of a path that had not
+            // changed and cancelled any deferred activation behind the peer's
+            // back. The multipath branch below has always compared first, as
+            // does the QUIC_PARAM_CONN_LOCAL_ADDRESS handler, which looks a
+            // path up the same way.
+            //
+            if (!Path->IsActive) {
+                QuicPathSetActive(Connection, Path->ID);
+            }
         } else {
             //
             // The announcement names a path ID, so a path that has none cannot

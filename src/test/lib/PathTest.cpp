@@ -688,6 +688,20 @@ QuicTestMigration(
                     QUIC_PARAM_CONN_ACTIVATE_PATH,
                     sizeof(PathParam),
                     &PathParam));
+
+            //
+            // Again, for the path that is now the active one. Asking for what
+            // the connection is already on is not an error, and it must not
+            // reach QuicPathSetActive: that asserts it is never handed an
+            // already-active slot 0, which aborted MigrationShareBinding on
+            // the QTIP legs whenever the parameter happened to name the active
+            // path (#260).
+            //
+            TEST_QUIC_SUCCEEDED(
+                Connection.SetParam(
+                    QUIC_PARAM_CONN_ACTIVATE_PATH,
+                    sizeof(PathParam),
+                    &PathParam));
         } else {
             QuicAddr FirstServerLocalAddr, FirstClientLocalAddr;
             TEST_QUIC_SUCCEEDED(Context.Connection->GetLocalAddr(FirstServerLocalAddr));
