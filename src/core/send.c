@@ -1662,29 +1662,33 @@ CxPlatIsRouteReady(
     )
 {
     //
+    // A path that has lost its binding is not ready whatever its route says,
+    // because there is nothing left to send through: the callers go on to
+    // QuicPacketBuilderPrepare, which reads Path->Binding->Socket.
+    //
+    // It is reachable. Freeing a path ID releases the binding and clears the
+    // pointer (QuicPathIDSetTryFreePathID) before QuicPathRemove detaches the
+    // path ID, and the paths a connection has nowhere to go from are left in
+    // the path set rather than removed -- the last path, and the active path
+    // with nothing able to take over (#255) -- so a flush on a connection
+    // winding down can be handed exactly this path, which is also what
+    // QuicConnChoosePath's fallback answers with when nothing is sendable.
+    //
+    // Asked after the resolved check, this only caught the datapaths that
+    // resolve routes for real: #80 crashed on the XDP and QTIP legs, while on
+    // UDP a route counts as resolved as soon as it is set, so the check below
+    // answered TRUE and the dereference went ahead anyway. The binding is the
+    // more basic question of the two, so it is asked first.
+    //
+    if (Path->Binding == NULL) {
+        return FALSE;
+    }
+
+    //
     // Make sure the route is resolved before sending packets.
     //
     if (Path->Route.State == RouteResolved) {
         return TRUE;
-    }
-
-    //
-    // A path that has lost its binding has nothing to resolve a route on. It
-    // is reachable: freeing a path ID releases the binding and clears the
-    // pointer (QuicPathIDSetTryFreePathID) before QuicPathRemove detaches the
-    // path ID, and the last path of a connection is left in the path set
-    // rather than removed -- so a flush on a connection winding down can be
-    // handed exactly this path, which is what QuicConnChoosePath's fallback
-    // answers with when nothing is sendable.
-    //
-    // Reading Path->Binding->Socket below is then a null dereference. It never
-    // showed on the UDP datapaths, where a route counts as resolved as soon as
-    // it is set and the line above returns first; the XDP and QTIP legs
-    // resolve routes for real, and crashed here on every run of
-    // ParameterValidation.ValidateConnectionParam that reached it (#80).
-    //
-    if (Path->Binding == NULL) {
-        return FALSE;
     }
 
     //

@@ -225,6 +225,96 @@ TEST_F(PathTest, RemoveFromFront)
     ASSERT_FALSE(Connection.Paths.Paths[3].InUse);
 }
 
+//
+// #255: removing the active path when the only other path cannot take over has
+// to leave the array alone, the way the last-path case does. Shifting the
+// unusable path into slot 0 leaves it neither active nor closing, which is the
+// one thing QuicPathGetActive asserts cannot happen off multipath -- and that
+// is what crashed ParameterValidation.ValidateConnectionParam on the QTIP legs,
+// where an application path added mid-handshake sat in slot 1 while route
+// resolution failed on slot 0.
+//
+// Both tests close the connection first so that QuicPathRemove's own
+// QuicConnCloseLocally is skipped: closing needs a worker and a send path,
+// which a bare QUIC_CONNECTION on the stack does not have. The early return
+// being tested happens either way.
+//
+TEST_F(PathTest, RemoveFromFrontKeepsTheSlotWhenTheOtherPathHasNoPathId)
+{
+    InitializePaths(2);
+    Connection.State.ClosedLocally = TRUE;
+
+    //
+    // A path added before the handshake completes is left pending: no binding,
+    // no path id, not active. There is nothing to promote it with.
+    //
+    Connection.Paths.Paths[1].PathID = nullptr;
+
+    ASSERT_FALSE(QuicPathRemove(&Connection, &Connection.Paths.Paths[0]));
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(0U, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].InUse);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_EQ(&Connection.Paths.Paths[0], QuicPathGetActive(&Connection.Paths));
+    ASSERT_EQ(1U, Connection.Paths.Paths[1].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[1].InUse);
+    ASSERT_EQ(0U, Connection.Paths.PendingActivePathId);
+}
+
+TEST_F(PathTest, RemoveFromFrontKeepsTheSlotWhenTheOtherPathHasNoCid)
+{
+    InitializePaths(2);
+    Connection.State.ClosedLocally = TRUE;
+
+    //
+    // The other way the fallback scan comes up empty: the candidate's
+    // destination CID was retired and its path id has no replacement to give.
+    //
+    const uint8_t RetiredCidData[] = {1};
+    QUIC_CID_LIST_ENTRY* RetiredCid =
+        QuicCidNewDestination(sizeof(RetiredCidData), RetiredCidData);
+    ASSERT_NE(nullptr, RetiredCid);
+    AddDestCid(*RetiredCid, true, Connection.Paths.Paths[1].ID);
+    RetiredCid->CID.Retired = TRUE;
+    Connection.Paths.Paths[1].DestCid = RetiredCid;
+
+    ASSERT_FALSE(QuicPathRemove(&Connection, &Connection.Paths.Paths[0]));
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(0U, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_EQ(&Connection.Paths.Paths[0], QuicPathGetActive(&Connection.Paths));
+    ASSERT_EQ(1U, Connection.Paths.Paths[1].ID);
+
+    CxPlatListEntryRemove(&RetiredCid->Link);
+    CXPLAT_FREE(RetiredCid, QUIC_POOL_CIDLIST);
+}
+
+//
+// And the third: a candidate with a path id but no destination CID at all.
+// QuicPathUpdateDestCid answers TRUE for one -- the #196 "the peer has not
+// issued CIDs for this path id yet" case, which is about not removing the path
+// rather than about promoting it -- so the scan used to pick it, and
+// QuicPathSetActive ends in CXPLAT_DBG_ASSERT(DestCid != NULL).
+//
+TEST_F(PathTest, RemoveFromFrontKeepsTheSlotWhenTheOtherPathHasNoDestCid)
+{
+    InitializePaths(2);
+    Connection.State.ClosedLocally = TRUE;
+
+    Connection.Paths.Paths[1].DestCid = nullptr;
+
+    ASSERT_FALSE(QuicPathRemove(&Connection, &Connection.Paths.Paths[0]));
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(0U, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_EQ(&Connection.Paths.Paths[0], QuicPathGetActive(&Connection.Paths));
+    ASSERT_EQ(1U, Connection.Paths.Paths[1].ID);
+    ASSERT_EQ(0U, Connection.Paths.PendingActivePathId);
+}
+
 TEST_F(PathTest, RemoveWhileIteratingBackward)
 {
     InitializePaths(4);
@@ -508,11 +598,13 @@ TEST_F(PathTest, RouteIsNotReadyWithoutABinding)
     Path->Binding = nullptr;
 
     //
-    // Resolved is answered before anything is dereferenced, so the question
-    // only arises for a route that still needs resolving.
+    // Every route state, including Resolved. A resolved route used to answer
+    // TRUE here, which is why #80 only ever showed on the datapaths that
+    // resolve routes for real -- on UDP the caller went on to dereference the
+    // binding it does not have.
     //
     Path->Route.State = RouteResolved;
-    ASSERT_TRUE(CxPlatIsRouteReady(&Connection, Path));
+    ASSERT_FALSE(CxPlatIsRouteReady(&Connection, Path));
 
     Path->Route.State = RouteUnresolved;
     ASSERT_FALSE(CxPlatIsRouteReady(&Connection, Path));
