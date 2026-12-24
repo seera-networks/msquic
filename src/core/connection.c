@@ -10977,10 +10977,11 @@ QuicConnActivatePath(
             // asserts exactly that (!Path->IsActive). So asking for the path
             // the connection is already on aborted a debug build (#260), and in
             // release reset the congestion control of a path that had not
-            // changed and cancelled any deferred activation behind the peer's
-            // back. The multipath branch below has always compared first, as
-            // does the QUIC_PARAM_CONN_LOCAL_ADDRESS handler, which looks a
-            // path up the same way.
+            // changed and bumped ObservedAddressSequenceNumber to re-announce
+            // an address that had not changed either. The multipath branch
+            // below has always compared first, as does the
+            // QUIC_PARAM_CONN_LOCAL_ADDRESS handler, which looks a path up the
+            // same way.
             //
             if (!Path->IsActive) {
                 QuicPathSetActive(Connection, Path->ID);

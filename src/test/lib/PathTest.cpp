@@ -546,6 +546,27 @@ QuicTestAddPathBeforeStart_WithShareBinding(
     QuicTestAddPathBeforeStart(Params.Family, TRUE, Params.DeferConnIDGen);
 }
 
+//
+// Draws an ephemeral port that is not the one it replaces. The migration test
+// derives the address to migrate to from the address the connection is on, so
+// a draw that lands on the same port names the active path, and asking to
+// migrate onto the path the connection is already on is a no-op the retry
+// loops below cannot tell from a successful migration: they redraw only on
+// failure, so nothing migrates and the test waits out its timeout. One draw in
+// 16384 (#260); SetEphemeralPort picks uniformly from 49152-65535.
+//
+static
+void
+SetNewEphemeralPort(
+    _Inout_ QuicAddr& Addr
+    )
+{
+    const uint16_t PreviousPort = Addr.GetPort();
+    do {
+        Addr.SetEphemeralPort();
+    } while (Addr.GetPort() == PreviousPort);
+}
+
 void
 QuicTestMigration(
     _In_ int Family,
@@ -599,16 +620,16 @@ QuicTestMigration(
     QUIC_PATH_PARAM PathParam = { 0 };
     if (AddressType == NewLocalAddress) {
         TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(SecondAddr));
-        SecondAddr.SetEphemeralPort();
+        SetNewEphemeralPort(SecondAddr);
         TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(PairAddr));
     } else if (AddressType == NewRemoteAddress) {
         TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(SecondAddr));
-        SecondAddr.SetEphemeralPort();
+        SetNewEphemeralPort(SecondAddr);
         TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(PairAddr));
     } else {
         TEST_QUIC_SUCCEEDED(Connection.GetRemoteAddr(SecondAddr));
         TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(PairAddr));
-        PairAddr.SetEphemeralPort();
+        SetNewEphemeralPort(PairAddr);
     }
 
     if (Type == MigrateWithProbe || Type == DeleteAndMigrate) {
