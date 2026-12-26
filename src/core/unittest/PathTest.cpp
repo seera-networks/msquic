@@ -553,6 +553,44 @@ TEST_F(PathTest, RemoveRepointsASharedPathIdAtTheSurvivingPath)
 }
 
 //
+// The same thing with the shift actually running, which is the arrangement the
+// production comment names: the rebinding sits in front of the path it rebinds,
+// so the slots behind it move up and the fix-up repoints their path IDs --
+// every one but the shared one, which is left on a slot that now holds an
+// unrelated path. Abandoning the path ID would then have closed that one.
+//
+TEST_F(PathTest, RemoveRepointsASharedPathIdWhenTheSlotsBehindItShift)
+{
+    InitializePaths(3);
+    Connection.State.MultipathNegotiated = TRUE;
+    Connection.State.HandshakeConfirmed = TRUE;
+
+    QUIC_PATHID OtherPathID{};
+    OtherPathID.Connection = &Connection;
+    OtherPathID.RefCount = 1000;
+#if DEBUG
+    for (uint32_t i = 0; i < QUIC_PATHID_REF_COUNT; ++i) {
+        OtherPathID.RefTypeCount[i] = 1000;
+    }
+#endif
+    CxPlatListInitializeHead(&OtherPathID.DestCids);
+
+    //
+    // Slot 0 is the path being rebound, slot 1 the rebinding, slot 2 a path of
+    // its own -- the one slot 1's removal shifts, and the one the shared path
+    // ID would have been left pointing at.
+    //
+    Connection.Paths.Paths[2].PathID = &OtherPathID;
+    PathID.Path = &Connection.Paths.Paths[1];
+
+    ASSERT_TRUE(QuicPathRemove(&Connection, &Connection.Paths.Paths[1]));
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(&Connection.Paths.Paths[0], PathID.Path);
+    ASSERT_EQ(&OtherPathID, Connection.Paths.Paths[1].PathID);
+    ASSERT_EQ(&Connection.Paths.Paths[1], OtherPathID.Path);
+}
+
+//
 // What a connection looks like the instant its only active path is abandoned,
 // and the reason the fallback exists: slot 0 cannot send, so returning it
 // would put the PATH_ABANDON frame that announces the abandonment -- and every

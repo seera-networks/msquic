@@ -2056,7 +2056,7 @@ QuicConnAbandonLostLocalAddressPaths(
         // The local address is gone, which is the "unstable interfaces" half
         // of what RFC 10069 registered that code for.
         //
-        QuicPathIDAbandonLocally(Path->PathID, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
+        QuicPathIDAbandonLocally(Path->PathID, Path, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
 
         QuicTraceLogConnInfo(
             ServerAbandonedLostPath,
@@ -8037,7 +8037,7 @@ QuicConnRecvFrames(
             // Mirroring the peer's abandon, so nothing is wrong with the path
             // as far as this end knows.
             //
-            QuicPathIDAbandonLocally(PathID, QUIC_ERROR_NO_ERROR);
+            QuicPathIDAbandonLocally(PathID, PathID->Path, QUIC_ERROR_NO_ERROR);
 
             if (AbandoningTheOnlyPath) {
                 QuicConnTransportError(Connection, QUIC_ERROR_NO_ERROR);
@@ -9977,7 +9977,7 @@ QuicConnProcessPathValidationTimerOperation(
             !QuicConnHasOtherUsablePathOnPathID(Connection, Path) &&
             QuicConnHasOtherUsablePath(Connection, Path)) {
             QuicPathIDAbandonLocally(
-                Path->PathID, QUIC_ERROR_APPLICATION_ABANDON_PATH);
+                Path->PathID, Path, QUIC_ERROR_APPLICATION_ABANDON_PATH);
             //
             // Keeps this path out of the validation timer from here on: it is
             // leaving on the close timer now, and QuicConnPathValidationTimerUpdate

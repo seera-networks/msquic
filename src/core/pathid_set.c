@@ -349,10 +349,17 @@ QuicPathIDSetTryFreePathID(
     // IDs at all -- its QuicPathIDSetNewLocalPathID answers
     // QUIC_STATUS_PATHID_LIMIT_REACHED while nothing looks wrong.
     //
-    if (PathID->Path != NULL) {
-        QUIC_PATH* Path = QuicConnGetPathByID(Connection, PathID->Path->ID);
-        CXPLAT_DBG_ASSERT(PathID->Path == Path);
-
+    // Every path holding the path ID, and found by its forward pointer rather
+    // than through PathID->Path. A path ID holds two paths while a NAT
+    // rebinding is being validated, and freeing it with one of them still
+    // attached left that path in the set for the life of the connection:
+    // nothing else removes it, and its path ID is gone from the table with its
+    // source CIDs freed, so it can never send again either -- one of only
+    // QUIC_MAX_PATH_COUNT slots, lost (#262).
+    //
+    for (QUIC_PATH* Path = QuicConnGetPathForPathID(Connection, PathID);
+         Path != NULL;
+         Path = QuicConnGetPathForPathID(Connection, PathID)) {
         //
         // That leaves the other path IDs' CIDs, which QuicBindingAddAllSourceConnectionIDs
         // put on this binding too. Withdraw them only when no other path of the
@@ -368,7 +375,14 @@ QuicPathIDSetTryFreePathID(
         QuicLibraryReleaseBinding(Path->Binding);
         Path->Binding = NULL;
 
-        QuicPathRemove(Connection, Path);
+        if (!QuicPathRemove(Connection, Path)) {
+            //
+            // The last path, which QuicPathRemove keeps in slot 0 while the
+            // connection closes -- and keeps its path ID with it, so asking
+            // again would find the same path forever.
+            //
+            break;
+        }
     }
 
     PathID->Flags.InPathIDTable = FALSE;
