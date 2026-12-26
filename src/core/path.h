@@ -560,6 +560,18 @@ QuicConnHasOtherUsablePath(
     );
 
 //
+// Whether another path on the same path ID can still send. A path ID holds two
+// paths while a NAT rebinding is being validated, and a rebinding that fails
+// must take only its own path with it; path.c has the detail.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+QuicConnHasOtherUsablePathOnPathID(
+    _In_ const QUIC_CONNECTION* Connection,
+    _In_ const QUIC_PATH* ExcludedPath
+    );
+
+//
 // Returns the path this path ID is currently attached to, or NULL if it has
 // none. QuicPathRemove clears the path's forward pointer to the path ID but
 // leaves PathID->Path behind, pointing at a slot that has since been shifted

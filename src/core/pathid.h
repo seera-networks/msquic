@@ -340,14 +340,21 @@ QuicPathIDIndicatePathRemoved(
     );
 
 //
-// Abandons this path ID on our own initiative: stops it being selected for
-// sending, queues a PATH_ABANDON frame for the peer, and starts the close
-// timer. Idempotent. Requires PathID->Path to be non-NULL.
+// Abandons this path ID on our own initiative: stops the given path being
+// selected for sending, queues a PATH_ABANDON frame for the peer, and starts
+// the close timer. Idempotent.
+//
+// The path is named rather than taken from PathID->Path. A path ID holds two
+// paths while a NAT rebinding is being validated, and that pointer names
+// whichever of them was created or shifted last, so closing it closed a path
+// the caller had not asked about -- in #262 the one carrying the connection,
+// while the one that failed stayed selectable.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicPathIDAbandonLocally(
     _Inout_ QUIC_PATHID* PathID,
+    _Inout_ QUIC_PATH* Path,
     _In_ QUIC_VAR_INT ErrorCode
     );
 

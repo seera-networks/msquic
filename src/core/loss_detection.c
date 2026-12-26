@@ -2302,7 +2302,7 @@ QuicLossDetectionProcessTimerOperation(
                     Path->ID,
                     PathID->ID);
                 QuicPathIDAbandonLocally(
-                    PathID, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
+                    PathID, Path, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
             }
 
         } else {
