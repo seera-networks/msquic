@@ -430,6 +430,129 @@ TEST_F(PathTest, HasOtherUsablePathNeedsMultipath)
 }
 
 //
+// Two paths on one path ID is what a NAT rebinding looks like while it is being
+// validated: QuicConnGetPathForPacket makes a second QUIC_PATH for the same
+// path ID when a packet arrives from the same addresses on a different remote
+// port, so the established path carries the connection while the new one is
+// probed.
+//
+// #262 is what happened when the probe failed. The connection had somewhere
+// else to send -- the path the rebinding was of -- and that was taken as
+// permission to abandon the path ID, taking the live path with it. The two
+// questions part company exactly here.
+//
+TEST_F(PathTest, HasOtherUsablePathOnPathIdSeparatesTheTwoQuestions)
+{
+    InitializePaths(2);
+    Connection.State.MultipathNegotiated = TRUE;
+    Connection.State.HandshakeConfirmed = TRUE;
+    Connection.Paths.Paths[1].IsActive = FALSE;
+
+    QUIC_PATH* Rebind = &Connection.Paths.Paths[1];
+
+    //
+    // Sharing the path ID with slot 0: the rebinding is of that path, so
+    // failing it must leave the path ID alone.
+    //
+    ASSERT_TRUE(QuicConnHasOtherUsablePath(&Connection, Rebind));
+    ASSERT_TRUE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+
+    //
+    // A path ID of its own: there is still somewhere else to send, but nothing
+    // on this path ID, so abandoning it takes only this path.
+    //
+    QUIC_PATHID OtherPathID{};
+    OtherPathID.Connection = &Connection;
+    OtherPathID.RefCount = 1000;
+    Rebind->PathID = &OtherPathID;
+    ASSERT_TRUE(QuicConnHasOtherUsablePath(&Connection, Rebind));
+    ASSERT_FALSE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+
+    //
+    // And no path ID at all is not a path ID to keep anything for.
+    //
+    Rebind->PathID = nullptr;
+    ASSERT_FALSE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+}
+
+//
+// The same second half as the sibling: a path the send path would turn away is
+// not a path the path ID can carry on with, so the path ID is abandoned and
+// this path goes with it.
+//
+TEST_F(PathTest, HasOtherUsablePathOnPathIdRejectsWhatCannotSend)
+{
+    InitializePaths(2);
+    Connection.State.MultipathNegotiated = TRUE;
+    Connection.State.HandshakeConfirmed = TRUE;
+    Connection.Paths.Paths[1].IsActive = FALSE;
+
+    QUIC_PATH* Rebind = &Connection.Paths.Paths[1];
+    QUIC_PATH* Rebound = &Connection.Paths.Paths[0];
+
+    Rebound->DestCid = nullptr;
+    ASSERT_FALSE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+    Rebound->DestCid = EmptyCid;
+
+    Rebound->LocalClose = TRUE;
+    ASSERT_FALSE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+    Rebound->LocalClose = FALSE;
+
+    Rebound->RemoteClose = TRUE;
+    ASSERT_FALSE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+    Rebound->RemoteClose = FALSE;
+
+    //
+    // With none of those taken away it is usable, so each assertion above
+    // failed for the reason it names.
+    //
+    ASSERT_TRUE(QuicConnHasOtherUsablePathOnPathID(&Connection, Rebind));
+}
+
+//
+// Removing one of the two paths on a path ID has to leave PathID->Path on the
+// one that is left. The shift fix-up in QuicPathRemove repoints only the path
+// IDs of paths that moved, which is enough while each path has a path ID of its
+// own; a path ID shared with a path in front of the removed slot moves nothing,
+// and the pointer was left on a slot that is no longer in use. Congestion
+// control reads state through it, and QuicPathIDAbandonLocally closes the path
+// it names (#262).
+//
+TEST_F(PathTest, RemoveRepointsASharedPathIdAtTheSurvivingPath)
+{
+    InitializePaths(3);
+    Connection.State.MultipathNegotiated = TRUE;
+    Connection.State.HandshakeConfirmed = TRUE;
+
+    //
+    // Slot 1 stands for an unrelated path, so the repointing has to match on
+    // the path ID rather than take whatever is nearest.
+    //
+    QUIC_PATHID OtherPathID{};
+    OtherPathID.Connection = &Connection;
+    OtherPathID.RefCount = 1000;
+#if DEBUG
+    for (uint32_t i = 0; i < QUIC_PATHID_REF_COUNT; ++i) {
+        OtherPathID.RefTypeCount[i] = 1000;
+    }
+#endif
+    CxPlatListInitializeHead(&OtherPathID.DestCids);
+    Connection.Paths.Paths[1].PathID = &OtherPathID;
+
+    //
+    // The rebinding sits behind the path it rebinds, which is the arrangement
+    // the shift cannot fix.
+    //
+    PathID.Path = &Connection.Paths.Paths[2];
+
+    ASSERT_TRUE(QuicPathRemove(&Connection, &Connection.Paths.Paths[2]));
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(&Connection.Paths.Paths[0], PathID.Path);
+    ASSERT_EQ(&PathID, Connection.Paths.Paths[0].PathID);
+    ASSERT_EQ(&OtherPathID, Connection.Paths.Paths[1].PathID);
+}
+
+//
 // What a connection looks like the instant its only active path is abandoned,
 // and the reason the fallback exists: slot 0 cannot send, so returning it
 // would put the PATH_ABANDON frame that announces the abandonment -- and every

@@ -273,6 +273,33 @@ QuicPathUpdateActive(
     (void)QuicConnIndicateEvent(Connection, &Event);
 }
 
+//
+// The path ID of another path in the set that shares the given path's path ID,
+// or NULL when the path is the only one holding it. Used by QuicPathRemove to
+// keep PathID->Path on a path that still exists.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+_Ret_maybenull_
+static
+QUIC_PATHID*
+QuicPathIDSharedWithOtherPath(
+    _In_ const QUIC_PATH_SET* PathSet,
+    _In_ const QUIC_PATH* Path
+    )
+{
+    if (Path->PathID == NULL) {
+        return NULL;
+    }
+
+    for (uint8_t i = 0; i < PathSet->Count; ++i) {
+        if (&PathSet->Paths[i] != Path &&
+            PathSet->Paths[i].PathID == Path->PathID) {
+            return Path->PathID;
+        }
+    }
+    return NULL;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 BOOLEAN
 QuicPathRemove(
@@ -491,6 +518,16 @@ QuicPathRemove(
     // QuicConnOpenNewPath failing at binding creation, before a PathID is
     // assigned); QuicConnAddPath then calls here to undo the half-added slot.
     //
+    //
+    // Whether the path ID carries on without this path, which it does while a
+    // NAT rebinding is being validated: two paths hold the same path ID then,
+    // and dropping one leaves the other to carry it. Noted before the reference
+    // is released, and used after the shift to repoint PathID->Path at the
+    // survivor (#262).
+    //
+    QUIC_PATHID* const SharedPathID =
+        QuicPathIDSharedWithOtherPath(PathSet, RemovedPath);
+
     if (RemovedPath->PathID != NULL) {
         //
         // Keep the addresses, so a PATH_REMOVED indicated after this still
@@ -556,6 +593,24 @@ QuicPathRemove(
     if (!Connection->State.MultipathNegotiated &&
         PathSet->Paths[0].PathID != NULL) {
         PathSet->Paths[0].PathID->Path = &PathSet->Paths[0];
+    }
+
+    //
+    // The shift fix-up above assumes one path per path ID, so it repoints only
+    // the path IDs of the paths that moved. A path ID shared with a path that
+    // did not move -- a rebinding removed from in front of the path it rebinds
+    // -- is left pointing at the slot this path vacated, which now holds
+    // another path or none. PathID->Path is read for congestion control state
+    // and is the path QuicPathIDAbandonLocally closes, so it is pointed at the
+    // path that actually holds the path ID now (#262).
+    //
+    if (SharedPathID != NULL) {
+        for (uint8_t i = 0; i < PathSet->Count; ++i) {
+            if (PathSet->Paths[i].PathID == SharedPathID) {
+                SharedPathID->Path = &PathSet->Paths[i];
+                break;
+            }
+        }
     }
 
     return TRUE;
@@ -1220,6 +1275,50 @@ QuicConnHasOtherUsablePath(
         // then have nothing that can carry the PATH_ABANDON frame.
         //
         if (Path != ExcludedPath && QuicPathCanSend(Path)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+//
+// Whether the path ID the given path is on has another path that can still
+// send.
+//
+// Two paths share a path ID while a NAT rebinding is being probed:
+// QuicConnGetPathForPacket makes a second QUIC_PATH for the same path ID when a
+// packet arrives from the same addresses but a different remote port (IsRebind),
+// so the established path keeps carrying the connection while the new one is
+// validated. Either may be the one that fails.
+//
+// This is not the question QuicConnHasOtherUsablePath answers. That one asks
+// whether the connection has somewhere else to send, and the other path on the
+// same path ID is somewhere -- so for a rebinding it says yes, and saying yes
+// was taken as permission to abandon the whole path ID, the live path with it
+// (#262).
+//
+// Validation is not required here, for the reason the sibling gives: a path
+// still being probed may yet come up, and if it does not, its own validation
+// timeout asks this question again. The last path on the path ID then finds
+// nothing else and the path ID is abandoned properly -- the callers iterate the
+// array backward, so each failed path is removed before the next is judged.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+QuicConnHasOtherUsablePathOnPathID(
+    _In_ const QUIC_CONNECTION* Connection,
+    _In_ const QUIC_PATH* ExcludedPath
+    )
+{
+    if (ExcludedPath->PathID == NULL) {
+        return FALSE;
+    }
+
+    for (uint8_t i = 0; i < Connection->Paths.Count; ++i) {
+        const QUIC_PATH* Path = &Connection->Paths.Paths[i];
+        if (Path != ExcludedPath &&
+            Path->PathID == ExcludedPath->PathID &&
+            QuicPathCanSend(Path)) {
             return TRUE;
         }
     }
