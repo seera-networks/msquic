@@ -361,19 +361,28 @@ QuicPathIDSetTryFreePathID(
          Path != NULL;
          Path = QuicConnGetPathForPathID(Connection, PathID)) {
         //
-        // That leaves the other path IDs' CIDs, which QuicBindingAddAllSourceConnectionIDs
-        // put on this binding too. Withdraw them only when no other path of the
-        // connection still holds the binding -- a path that does is still reached
-        // through them, which is what retiring one path ID used to break. When
-        // nothing else holds it the binding may be destroyed by the release below,
-        // and QuicLookupUninitialize asserts on a lookup that still has CIDs in it.
+        // A path can be here with no binding: QuicConnAddPath leaves one behind
+        // when it fails before creating the socket, and the validation timeout
+        // releases a path's binding before removing it. Nothing to release then,
+        // and nothing to withdraw either -- the source connection IDs below are
+        // registered on a binding.
         //
-        if (!Path->UseBound && !QuicConnIsBindingShared(Connection, Path)) {
-            QuicBindingRemoveAllSourceConnectionIDs(Path->Binding, Connection);
-        }
+        if (Path->Binding != NULL) {
+            //
+            // That leaves the other path IDs' CIDs, which QuicBindingAddAllSourceConnectionIDs
+            // put on this binding too. Withdraw them only when no other path of the
+            // connection still holds the binding -- a path that does is still reached
+            // through them, which is what retiring one path ID used to break. When
+            // nothing else holds it the binding may be destroyed by the release below,
+            // and QuicLookupUninitialize asserts on a lookup that still has CIDs in it.
+            //
+            if (!Path->UseBound && !QuicConnIsBindingShared(Connection, Path)) {
+                QuicBindingRemoveAllSourceConnectionIDs(Path->Binding, Connection);
+            }
 
-        QuicLibraryReleaseBinding(Path->Binding);
-        Path->Binding = NULL;
+            QuicLibraryReleaseBinding(Path->Binding);
+            Path->Binding = NULL;
+        }
 
         if (!QuicPathRemove(Connection, Path)) {
             //
