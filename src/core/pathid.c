@@ -152,15 +152,16 @@ _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicPathIDAbandonLocally(
     _Inout_ QUIC_PATHID* PathID,
+    _Inout_ QUIC_PATH* Path,
     _In_ QUIC_VAR_INT ErrorCode
     )
 {
     QUIC_CONNECTION* Connection = PathID->Connection;
 
-    CXPLAT_DBG_ASSERT(PathID->Path != NULL);
+    CXPLAT_DBG_ASSERT(Path->PathID == PathID);
 
-    if (!PathID->Path->LocalClose) {
-        PathID->Path->LocalClose = TRUE;
+    if (!Path->LocalClose) {
+        Path->LocalClose = TRUE;
         PathID->Flags.SendAbandon = TRUE;
         //
         // The first reason wins, which is the one the frame carries. Callers
@@ -180,10 +181,14 @@ QuicPathIDAbandonLocally(
     // caller driven by it gets here repeatedly.
     //
     if (!PathID->Flags.WaitClose && !PathID->Flags.Closed) {
+        //
+        // The path being abandoned, for the same reason it is the one closed:
+        // this deadline is how long to wait for what is still in flight on it.
+        //
         uint64_t ThreePto =
             QuicLossDetectionComputeProbeTimeout(
                 &PathID->LossDetection,
-                PathID->Path,
+                Path,
                 3);
         PathID->Flags.WaitClose = TRUE;
         uint64_t TimeNow = CxPlatTimeUs64();

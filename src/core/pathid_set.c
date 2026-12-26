@@ -349,26 +349,49 @@ QuicPathIDSetTryFreePathID(
     // IDs at all -- its QuicPathIDSetNewLocalPathID answers
     // QUIC_STATUS_PATHID_LIMIT_REACHED while nothing looks wrong.
     //
-    if (PathID->Path != NULL) {
-        QUIC_PATH* Path = QuicConnGetPathByID(Connection, PathID->Path->ID);
-        CXPLAT_DBG_ASSERT(PathID->Path == Path);
+    // Every path holding the path ID, and found by its forward pointer rather
+    // than through PathID->Path. A path ID holds two paths while a NAT
+    // rebinding is being validated, and freeing it with one of them still
+    // attached left that path in the set for the life of the connection:
+    // nothing else removes it, and its path ID is gone from the table with its
+    // source CIDs freed, so it can never send again either -- one of only
+    // QUIC_MAX_PATH_COUNT slots, lost (#262).
+    //
+    for (QUIC_PATH* Path = QuicConnGetPathForPathID(Connection, PathID);
+         Path != NULL;
+         Path = QuicConnGetPathForPathID(Connection, PathID)) {
+        //
+        // A path can be here with no binding: QuicConnAddPath leaves one behind
+        // when it fails before creating the socket, and the validation timeout
+        // releases a path's binding before removing it. Nothing to release then,
+        // and nothing to withdraw either -- the source connection IDs below are
+        // registered on a binding.
+        //
+        if (Path->Binding != NULL) {
+            //
+            // That leaves the other path IDs' CIDs, which QuicBindingAddAllSourceConnectionIDs
+            // put on this binding too. Withdraw them only when no other path of the
+            // connection still holds the binding -- a path that does is still reached
+            // through them, which is what retiring one path ID used to break. When
+            // nothing else holds it the binding may be destroyed by the release below,
+            // and QuicLookupUninitialize asserts on a lookup that still has CIDs in it.
+            //
+            if (!Path->UseBound && !QuicConnIsBindingShared(Connection, Path)) {
+                QuicBindingRemoveAllSourceConnectionIDs(Path->Binding, Connection);
+            }
 
-        //
-        // That leaves the other path IDs' CIDs, which QuicBindingAddAllSourceConnectionIDs
-        // put on this binding too. Withdraw them only when no other path of the
-        // connection still holds the binding -- a path that does is still reached
-        // through them, which is what retiring one path ID used to break. When
-        // nothing else holds it the binding may be destroyed by the release below,
-        // and QuicLookupUninitialize asserts on a lookup that still has CIDs in it.
-        //
-        if (!Path->UseBound && !QuicConnIsBindingShared(Connection, Path)) {
-            QuicBindingRemoveAllSourceConnectionIDs(Path->Binding, Connection);
+            QuicLibraryReleaseBinding(Path->Binding);
+            Path->Binding = NULL;
         }
 
-        QuicLibraryReleaseBinding(Path->Binding);
-        Path->Binding = NULL;
-
-        QuicPathRemove(Connection, Path);
+        if (!QuicPathRemove(Connection, Path)) {
+            //
+            // The last path, which QuicPathRemove keeps in slot 0 while the
+            // connection closes -- and keeps its path ID with it, so asking
+            // again would find the same path forever.
+            //
+            break;
+        }
     }
 
     PathID->Flags.InPathIDTable = FALSE;

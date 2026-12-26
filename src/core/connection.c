@@ -2056,7 +2056,7 @@ QuicConnAbandonLostLocalAddressPaths(
         // The local address is gone, which is the "unstable interfaces" half
         // of what RFC 10069 registered that code for.
         //
-        QuicPathIDAbandonLocally(Path->PathID, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
+        QuicPathIDAbandonLocally(Path->PathID, Path, QUIC_ERROR_PATH_UNSTABLE_OR_POOR);
 
         QuicTraceLogConnInfo(
             ServerAbandonedLostPath,
@@ -8037,7 +8037,7 @@ QuicConnRecvFrames(
             // Mirroring the peer's abandon, so nothing is wrong with the path
             // as far as this end knows.
             //
-            QuicPathIDAbandonLocally(PathID, QUIC_ERROR_NO_ERROR);
+            QuicPathIDAbandonLocally(PathID, PathID->Path, QUIC_ERROR_NO_ERROR);
 
             if (AbandoningTheOnlyPath) {
                 QuicConnTransportError(Connection, QUIC_ERROR_NO_ERROR);
@@ -9950,11 +9950,34 @@ QuicConnProcessPathValidationTimerOperation(
         // frame otherwise, and nothing to carry the connection either, so the
         // last path still falls through to removal and closes the connection.
         //
+        // And only when this path is the last one on its path ID. A path ID
+        // holds a second path while a NAT rebinding is being validated --
+        // QuicConnGetPathForPacket makes one for the same path ID when a packet
+        // arrives from the same addresses on a different remote port -- and
+        // abandoning the path ID because the rebinding failed takes the
+        // established path down with it, which is what the connection was
+        // running on. That is #262: a Linux conntrack clash put a single packet
+        // through a second NAT mapping, the server probed that port, the probe
+        // timed out two seconds later, and the path ID carrying the connection
+        // went with it. The 4-tuple that was still being acknowledged simply
+        // stopped being sent on.
+        //
+        // QuicPathIDAbandonLocally makes the mismatch plain: it closes
+        // PathID->Path, and with two paths on the path ID that pointer names
+        // whichever one the last array shift left it at -- in #262 the
+        // validated one. So the abandonment both killed the live path and then
+        // put its own PATH_ABANDON on the dead one, the only path left that
+        // QuicConnChoosePath would still have.
+        //
+        // A failed rebinding is therefore just a path to drop, which is what
+        // the fall-through below does.
+        //
         if (Connection->State.MultipathNegotiated &&
             Path->PathID != NULL &&
+            !QuicConnHasOtherUsablePathOnPathID(Connection, Path) &&
             QuicConnHasOtherUsablePath(Connection, Path)) {
             QuicPathIDAbandonLocally(
-                Path->PathID, QUIC_ERROR_APPLICATION_ABANDON_PATH);
+                Path->PathID, Path, QUIC_ERROR_APPLICATION_ABANDON_PATH);
             //
             // Keeps this path out of the validation timer from here on: it is
             // leaving on the close timer now, and QuicConnPathValidationTimerUpdate
