@@ -856,6 +856,19 @@ QuicLossDetectionOnPacketAcknowledged(
             break;
         }
 
+        case QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V4:
+        case QUIC_FRAME_STATELESS_PUNCH_ME_NOW_V6:
+            //
+            // The server has the request, so the path it was for can start
+            // counting out its validation. Until this point the path had
+            // nothing to count: the request was still queued behind whatever
+            // the path carrying it was blocked on, and the hole it asks for
+            // cannot open before it arrives.
+            //
+            QuicConnOnPunchRequestAcked(
+                Connection, Packet->Frames[i].STATELESS_PUNCH_ME_NOW.PathId);
+            break;
+
         case QUIC_FRAME_HANDSHAKE_DONE:
             QuicCryptoHandshakeConfirmed(&Connection->Crypto, TRUE);
             break;

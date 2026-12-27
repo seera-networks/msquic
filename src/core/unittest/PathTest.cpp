@@ -836,3 +836,264 @@ TEST_F(PathTest, UpdateDestCidsPrioritizesActivePathForReplacement)
     CXPLAT_FREE(NonActiveCid, QUIC_POOL_CIDLIST);
     CXPLAT_FREE(ReplacementCid, QUIC_POOL_CIDLIST);
 }
+
+//
+// #264: the validation clock of a path created for a stateless-punch request
+// starts when the request is acknowledged, not when the path is created.
+//
+// The fixture reaches the real timer functions, which is what these are about,
+// and that works because of two properties of a zeroed connection worth
+// stating rather than relying on quietly:
+//
+//   - every entry of ExpirationTimes is 0, so the earliest expiration never
+//     changes however this timer is armed or cancelled, and QuicConnTimerSetEx
+//     never reaches the timer wheel on Connection->Worker, which the fixture
+//     does not have. ExpirationTimes[QUIC_CONN_TIMER_PATH_VALIDATION] is still
+//     written, so UINT64_MAX reads as "cancelled" and anything else as "armed".
+//
+//   - a client that has not started cannot send flags yet, so the
+//     QuicSendSetSendFlag in the retry branch records the flag and
+//     QuicSendCanSendFlagsNow declines the flush -- which would otherwise
+//     allocate an operation from the partition's pools and queue the
+//     connection on that same absent worker.
+//
+class PunchPathTest : public PathTest {
+protected:
+    QUIC_PARTITION Partition{};
+
+    void SetUp() override
+    {
+        PathTest::SetUp();
+        ((QUIC_HANDLE*)&Connection)->Type = QUIC_HANDLE_TYPE_CONNECTION_CLIENT;
+        //
+        // Giving up on a path counts a perf counter, and the counter array is
+        // the only thing these tests use the partition for.
+        //
+        Connection.Partition = &Partition;
+    }
+
+    //
+    // Two paths: slot 0 the path the connection is running on, slot 1 a path
+    // the reconciler has just opened for a punch request. Slot 1 is as
+    // QuicConnAddPath and the reconciler leave it -- validating, first
+    // PATH_CHALLENGE queued and counted, clock held -- with the clock reading
+    // whatever the caller wants to have elapsed since the request was queued.
+    //
+    QUIC_PATH* PreparePunchPath(uint64_t PathValidationStartTime)
+    {
+        InitializePaths(2);
+        //
+        // What QuicPathInitialize gives a path with no RTT sample yet, which
+        // the validation timeout is computed from and which
+        // QuicLossDetectionComputeProbeTimeout asserts is there at all. With
+        // the fixture's 333 ms initial RTT the timeout is 3 x (333 + 4 x 166.5)
+        // = 2997 ms -- above the 6 x 333 ms floor -- and its three intervals
+        // are 999 ms each.
+        //
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].SmoothedRtt =
+                MS_TO_US(Connection.Settings.InitialRttMs);
+            Connection.Paths.Paths[i].RttVariance =
+                Connection.Paths.Paths[i].SmoothedRtt / 2;
+        }
+        QUIC_PATH* Path = &Connection.Paths.Paths[1];
+        Path->StatelessPunchAttempt = TRUE;
+        Path->PunchRequestUnacked = TRUE;
+        Path->PathValidationStartTime = PathValidationStartTime;
+        Path->ChallengeCount = 1;
+        return Path;
+    }
+
+    uint64_t ValidationTimer() const
+    {
+        return Connection.ExpirationTimes[QUIC_CONN_TIMER_PATH_VALIDATION];
+    }
+};
+
+//
+// Nothing is due on a path whose request has not landed, so the timer is not
+// armed for it at all. The validation timeout in #264 ran out while the
+// request was still queued; with the clock held there is no deadline to run
+// out.
+//
+TEST_F(PunchPathTest, ValidationTimerPassesOverAPathAwaitingItsPunchAck)
+{
+    QUIC_PATH* Path = PreparePunchPath(CxPlatTimeUs64());
+
+    QuicConnPathValidationTimerUpdate(&Connection);
+    ASSERT_EQ(UINT64_MAX, ValidationTimer());
+
+    //
+    // And the hold is the only reason: the same path with the request
+    // acknowledged is a validation the timer arms for.
+    //
+    Path->PunchRequestUnacked = FALSE;
+    QuicConnPathValidationTimerUpdate(&Connection);
+    ASSERT_NE(UINT64_MAX, ValidationTimer());
+}
+
+//
+// The acknowledgement starts the clock from itself, discarding however long
+// the request waited to be sent.
+//
+TEST_F(PunchPathTest, PunchAckStartsTheValidationClock)
+{
+    //
+    // Four seconds, which is what #264's request spent in a congested relay
+    // path's queue -- a second more than the whole validation timeout.
+    //
+    const uint64_t Queued = CxPlatTimeUs64() - MS_TO_US(4000);
+    QUIC_PATH* Path = PreparePunchPath(Queued);
+
+    QuicConnPathValidationTimerUpdate(&Connection);
+    ASSERT_EQ(UINT64_MAX, ValidationTimer());
+
+    const uint64_t BeforeAck = CxPlatTimeUs64();
+    QuicConnOnPunchRequestAcked(&Connection, Path->ID);
+
+    ASSERT_FALSE(Path->PunchRequestUnacked);
+    ASSERT_GE(Path->PathValidationStartTime, BeforeAck);
+    ASSERT_NE(UINT64_MAX, ValidationTimer());
+
+    //
+    // And a PATH_CHALLENGE goes with it -- the best-timed probe the path gets,
+    // since the server punched when it read the request this acknowledges.
+    // Without consuming a retry: ChallengeCount stays where path creation put
+    // it, so the timer still owes the two it was going to send.
+    //
+    ASSERT_TRUE(Path->SendChallenge);
+    ASSERT_EQ(1, Path->ChallengeCount);
+    ASSERT_TRUE(
+        Connection.Send.SendFlags & QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
+}
+
+//
+// The whole point, end to end through the timer handler: a request that has
+// been queued for longer than the validation timeout does not cost the path.
+//
+TEST_F(PunchPathTest, ValidationTimeoutLeavesAPathAwaitingItsPunchAckAlone)
+{
+    QUIC_PATH* Path = PreparePunchPath(CxPlatTimeUs64() - MS_TO_US(4000));
+
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_TRUE(Path->InUse);
+    ASSERT_TRUE(Path->PunchRequestUnacked);
+    ASSERT_EQ(1, Path->ChallengeCount);
+    ASSERT_FALSE(Path->SendChallenge);
+
+    //
+    // The same elapsed time without the hold is the failure this fixes: the
+    // path is given up on and removed.
+    //
+    Path->PunchRequestUnacked = FALSE;
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+
+    ASSERT_EQ(1, Connection.Paths.Count);
+}
+
+//
+// A retry boundary passed while the request was queued is not owed either: the
+// elapsed time the handler would read is time the request spent waiting, not
+// time a challenge spent unanswered.
+//
+TEST_F(PunchPathTest, ValidationRetryWaitsForThePunchAck)
+{
+    //
+    // A second and a half: past the first of the three 999 ms retry boundaries
+    // and well inside the deadline.
+    //
+    QUIC_PATH* Path = PreparePunchPath(CxPlatTimeUs64() - MS_TO_US(1500));
+
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+    ASSERT_EQ(1, Path->ChallengeCount);
+    ASSERT_FALSE(Path->SendChallenge);
+
+    //
+    // Acknowledged, and the boundary is counted from there -- so the retry
+    // that was not due a moment ago is still not due now, and the path is
+    // waiting on a timer rather than on nothing. The challenge the
+    // acknowledgement itself queues is not one of the retries, which is what
+    // the unchanged count says.
+    //
+    QuicConnOnPunchRequestAcked(&Connection, Path->ID);
+    Path->SendChallenge = FALSE;
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+    ASSERT_EQ(1, Path->ChallengeCount);
+    ASSERT_FALSE(Path->SendChallenge);
+    ASSERT_NE(UINT64_MAX, ValidationTimer());
+
+    //
+    // And the same handler on a path that has been validating for that long
+    // with nothing holding it does queue the second challenge, which is the
+    // behaviour the hold defers rather than removes.
+    //
+    Path->PathValidationStartTime = CxPlatTimeUs64() - MS_TO_US(1500);
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+    ASSERT_EQ(2, Path->ChallengeCount);
+    ASSERT_TRUE(Path->SendChallenge);
+}
+
+//
+// A path that validated while its request was in flight -- the hole was
+// already open, so the PATH_RESPONSE beat the acknowledgement back -- has no
+// clock for the acknowledgement to restart.
+//
+TEST_F(PunchPathTest, PunchAckDoesNotRestartAValidatedPath)
+{
+    const uint64_t Queued = CxPlatTimeUs64() - MS_TO_US(4000);
+    QUIC_PATH* Path = PreparePunchPath(Queued);
+
+    //
+    // Validated with the hold still on, which QuicPathSetValid does not in
+    // fact leave behind -- it clears the hold itself, so the guard this
+    // exercises is the second line rather than the first. Set that way on
+    // purpose: with the hold cleared the call returns at the guard above and
+    // this test would pass with the IsPeerValidated branch deleted.
+    //
+    Path->IsPeerValidated = TRUE;
+
+    QuicConnOnPunchRequestAcked(&Connection, Path->ID);
+
+    ASSERT_FALSE(Path->PunchRequestUnacked);
+    ASSERT_EQ(Queued, Path->PathValidationStartTime);
+    ASSERT_FALSE(Path->SendChallenge);
+}
+
+//
+// A path still waiting for a destination CID has not challenged yet, and
+// QuicPathIDAssignCids starts its clock when one arrives. The acknowledgement
+// releases the hold and leaves the clock where it found it.
+//
+TEST_F(PunchPathTest, PunchAckLeavesAPathWithNoChallengeYetUnstarted)
+{
+    QUIC_PATH* Path = PreparePunchPath(0);
+    Path->ChallengeCount = 0;
+    Path->DestCid = nullptr;
+
+    QuicConnOnPunchRequestAcked(&Connection, Path->ID);
+
+    ASSERT_FALSE(Path->PunchRequestUnacked);
+    ASSERT_EQ(0U, Path->PathValidationStartTime);
+}
+
+//
+// An acknowledgement for a path that has gone away, and one for a path that
+// never asked for a punch, both do nothing -- the first is what makes
+// abandoning an attempt enough on its own, the second that the frame's path id
+// is matched rather than assumed.
+//
+TEST_F(PunchPathTest, PunchAckIgnoresEveryOtherPath)
+{
+    QUIC_PATH* Path = PreparePunchPath(CxPlatTimeUs64() - MS_TO_US(4000));
+    const uint64_t Held = Path->PathValidationStartTime;
+
+    QuicConnOnPunchRequestAcked(&Connection, Connection.Paths.NextPathId);
+    ASSERT_TRUE(Path->PunchRequestUnacked);
+    ASSERT_EQ(Held, Path->PathValidationStartTime);
+
+    QuicConnOnPunchRequestAcked(&Connection, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Path->PunchRequestUnacked);
+    ASSERT_EQ(Held, Path->PathValidationStartTime);
+}

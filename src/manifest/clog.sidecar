@@ -11856,6 +11856,22 @@
       ],
       "macroName": "QuicTraceLogConnVerbose"
     },
+    "PunchRequestAcked": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Path[%u] punch request acknowledged; validation timeout starts now",
+      "UniqueId": "PunchRequestAcked",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
     "PunchRequestPacketTooSmall": {
       "ModuleProperites": {},
       "TraceString": "[conn][%p] Punch request packet too small to answer within (%hu)",
@@ -20084,6 +20100,11 @@
         "UniquenessHash": "41cf0d3c-0af0-43bc-1c8c-a557ce488381",
         "TraceID": "PunchRateLimited",
         "EncodingString": "[conn][%p] Punch rate limit reached, dropping the request"
+      },
+      {
+        "UniquenessHash": "256cbd1e-ed7a-a28a-deaf-d288f563eaae",
+        "TraceID": "PunchRequestAcked",
+        "EncodingString": "[conn][%p] Path[%u] punch request acknowledged; validation timeout starts now"
       },
       {
         "UniquenessHash": "df47f75f-4079-4b2b-83a2-2e60810773e2",

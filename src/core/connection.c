@@ -9827,7 +9827,9 @@ QuicConnPathValidationTimerUpdate(
     QUIC_PATH_SET* PathSet = &Connection->Paths;
     for (uint8_t i = 0; i < PathSet->Count; ++i) {
         const QUIC_PATH* Path = &PathSet->Paths[i];
-        if (Path->IsPeerValidated || Path->PathValidationStartTime == 0) {
+        if (Path->IsPeerValidated ||
+            Path->PathValidationStartTime == 0 ||
+            Path->PunchRequestUnacked) {
             continue;
         }
         const uint64_t Deadline = QuicConnPathValidationNextEventTime(Connection, Path);
@@ -9848,6 +9850,90 @@ QuicConnPathValidationTimerUpdate(
         TimeNow);
 }
 
+//
+// The peer has acknowledged the packet carrying a path's punch request, so the
+// path's validation clock starts here rather than where the path was created.
+//
+// What the acknowledgement settles is that the request is no longer waiting on
+// this endpoint: the server has it, and whatever it is going to do about the
+// mapping it has been asked to open, it is doing now. Everything before that is
+// queueing delay on a path this endpoint cannot see the state of, and in #264
+// that delay was four seconds of a relay path whose congestion window an outage
+// had filled -- longer than the whole validation budget it was being charged
+// to. The punch arrived a second after the path it was for had been removed.
+//
+// A PATH_CHALLENGE goes out with the clock, and this is the best-timed probe
+// the path will get: the server punches the moment it reads the request, and
+// this acknowledgement comes from the same packet, so the hole opened a round
+// trip ago and the probe reaches it before anything can time it out again.
+// Without it the next challenge waits a full interval -- a second with the
+// default initial RTT -- for a hole that is already open, and the path spends
+// only two of its QUIC_PATH_VALIDATION_PTO_COUNT probes on a server that has
+// actually been asked. The one sent when the path was created was spent into a
+// firewall nobody had asked to open, which is what the hold exists to stop
+// being the whole budget; it is not what starts the retry schedule.
+//
+// ChallengeCount is left where path creation put it, so this does not consume
+// a retry: the two the timer still owes are spaced from the acknowledgement,
+// and Path->Challenge is unchanged so a response to either copy matches.
+//
+// Nothing here bounds the hold, and nothing needs to. The request is
+// retransmitted on every loss declaration and rides whichever path
+// QuicConnChoosePath picks, so the acknowledgement arrives as long as any path
+// still carries the connection -- and when none does, the disconnect timeout
+// takes the connection and every path on it, this one included.
+//
+// That timeout is what reclaims a held path, rather than the validation
+// timeout that used to: its binding, its destination CID and its path ID are
+// held for as long as the hold lasts, and the CID retirement a failed punch
+// attempt owes (below, on the give-up branch) does not happen for a path that
+// never gets there. Accepted rather than overlooked -- the only way the
+// acknowledgement does not come is that no path can carry it, and a connection
+// in that state is being torn down anyway.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnOnPunchRequestAcked(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ uint32_t PathId
+    )
+{
+    QUIC_PATH* Path = QuicConnGetPathByID(Connection, PathId);
+    if (Path == NULL || !Path->PunchRequestUnacked) {
+        //
+        // The path went away with the attempt, or this is a second
+        // acknowledgement of a request that was retransmitted and whose first
+        // copy was acknowledged already. Either way the clock is not this
+        // acknowledgement's to start.
+        //
+        return;
+    }
+
+    Path->PunchRequestUnacked = FALSE;
+
+    if (Path->IsPeerValidated || Path->PathValidationStartTime == 0) {
+        //
+        // Validated while the request was in flight -- the hole was already
+        // open and the PATH_RESPONSE beat the acknowledgement back -- or
+        // waiting on a destination CID, where QuicPathIDAssignCids starts the
+        // clock when one arrives. Neither has a validation for this to time.
+        //
+        return;
+    }
+
+    Path->PathValidationStartTime = CxPlatTimeUs64();
+    Path->SendChallenge = TRUE;
+    QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
+
+    QuicTraceLogConnInfo(
+        PunchRequestAcked,
+        Connection,
+        "Path[%u] punch request acknowledged; validation timeout starts now",
+        Path->ID);
+
+    QuicConnPathValidationTimerUpdate(Connection);
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicConnProcessPathValidationTimerOperation(
@@ -9865,7 +9951,18 @@ QuicConnProcessPathValidationTimerOperation(
     //
     for (int32_t i = PathSet->Count - 1; i >= 0; --i) {
         QUIC_PATH* Path = &PathSet->Paths[i];
-        if (Path->IsPeerValidated || Path->PathValidationStartTime == 0) {
+        //
+        // A path whose punch request has not been acknowledged is passed over
+        // for both of the things below -- no retry and no deadline. Its clock
+        // has not started: PathValidationStartTime still holds the moment the
+        // path was created, and QuicConnOnPunchRequestAcked replaces it with
+        // the moment the request landed. Without this the elapsed time read
+        // here is time the request spent queued, which is exactly the time
+        // #264 charged to the path and then removed it for.
+        //
+        if (Path->IsPeerValidated ||
+            Path->PathValidationStartTime == 0 ||
+            Path->PunchRequestUnacked) {
             continue;
         }
         const uint64_t Timeout = QuicConnPathValidationTimeoutUs(Connection, Path);
@@ -13247,10 +13344,12 @@ QuicConnReconcileCreatePaths(
             // recommends and what the older NAT-traversal code already did.
             // Appendix C.4 asks whether that is the right choice at all, or
             // whether probing immediately and leaning on PATH_CHALLENGE
-            // retransmission would do better; it is left as it is, with the
-            // trade written down: the validation clock starts when the path is
-            // created, so this delay is spent out of the validation budget
-            // rather than added to it.
+            // retransmission would do better; it is left as it is. The trade
+            // this used to carry -- the delay being spent out of the validation
+            // budget rather than added to it, because the clock started when
+            // the path was created -- is gone with the hold below: the budget
+            // now starts at the acknowledgement, which is after this delay has
+            // been served.
             //
             // The request leaves on a validated path, which the draft
             // requires and which this gets for free rather than by arranging
@@ -13264,6 +13363,22 @@ QuicConnReconcileCreatePaths(
             NewPath->PunchClientAddress = PunchClientAddress;
             NewPath->SendStatelessPunch = TRUE;
             NewPath->StatelessPunchAttempt = TRUE;
+            //
+            // And the validation clock QuicConnOpenNewPath just started is
+            // held until the request is acknowledged. #264 is what the old
+            // arrangement cost: the request sat in a congested relay path's
+            // queue for four seconds, the path spent all three of its
+            // PATH_CHALLENGEs waiting for a hole nobody had been asked to open
+            // yet, and the punch arrived a second after the path was gone.
+            //
+            // Re-arming the timer is not optional. QuicConnAddPath has already
+            // armed it on this path's untouched clock, and the timer does not
+            // consult the hold when it fires -- it skips the path and re-arms,
+            // but until then it is armed for a deadline that no longer means
+            // anything.
+            //
+            NewPath->PunchRequestUnacked = TRUE;
+            QuicConnPathValidationTimerUpdate(Connection);
             QuicSendSetSendFlag(
                 &Connection->Send, QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW);
             if (NewPath->DestCid != NULL) {
