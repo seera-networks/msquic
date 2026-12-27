@@ -780,6 +780,16 @@ QuicPathSetValid(
     }
 
     Path->IsPeerValidated = TRUE;
+
+    //
+    // A validated path has no clock left to hold, and clearing this keeps a
+    // punch request acknowledged after the fact -- the request and the
+    // PATH_RESPONSE race whenever the hole was already open -- from restarting
+    // one. QuicConnOnPunchRequestAcked and the timer both test IsPeerValidated
+    // as well, so this is the state being made honest rather than the guard.
+    //
+    Path->PunchRequestUnacked = FALSE;
+
     QuicPathSetAllowance(Connection, Path, UINT32_MAX);
 
     if (Reason == QUIC_PATH_VALID_PATH_RESPONSE) {

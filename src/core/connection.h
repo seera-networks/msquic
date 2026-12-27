@@ -1854,16 +1854,6 @@ QuicConnTimerExpired(
     _In_ uint64_t TimeNow
     );
 
-//
-// Re-arms (or cancels) the path validation timer based on the earliest
-// in-progress path validation deadline across all paths.
-//
-_IRQL_requires_max_(PASSIVE_LEVEL)
-void
-QuicConnPathValidationTimerUpdate(
-    _In_ QUIC_CONNECTION* Connection
-    );
-
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_INLINE
 uint64_t
@@ -2255,6 +2245,40 @@ QuicConnPunchableClientAddress(
     _In_ const QUIC_ADDR* RemoteAddress,
     _Out_ QUIC_ADDR* ClientAddress,
     _Out_opt_ uint16_t* CandidateLocalPort
+    );
+
+//
+// Re-arms (or cancels) the path validation timer based on the earliest
+// in-progress path validation deadline across all paths.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnPathValidationTimerUpdate(
+    _In_ QUIC_CONNECTION* Connection
+    );
+
+//
+// Starts the validation clock of the path a punch request was queued for, now
+// that the peer has acknowledged the packet carrying it. Does nothing for a
+// path that is not waiting on one.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnOnPunchRequestAcked(
+    _In_ QUIC_CONNECTION* Connection,
+    _In_ uint32_t PathId
+    );
+
+//
+// Re-sends the PATH_CHALLENGE of any validation that has reached a retry
+// boundary, and gives up on any that has reached its deadline; called when the
+// path validation timer fires. Here rather than with the other timer handlers
+// because the unit test drives it to check what the hold above does to it.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnProcessPathValidationTimerOperation(
+    _In_ QUIC_CONNECTION* Connection
     );
 
 #if defined(__cplusplus)

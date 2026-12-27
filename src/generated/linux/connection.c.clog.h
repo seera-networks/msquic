@@ -1151,6 +1151,26 @@ tracepoint(CLOG_CONNECTION_C, FailedRouteResolution , arg1, arg3);\
 
 
 /*----------------------------------------------------------
+// Decoder Ring for PunchRequestAcked
+// [conn][%p] Path[%u] punch request acknowledged; validation timeout starts now
+// QuicTraceLogConnInfo(
+        PunchRequestAcked,
+        Connection,
+        "Path[%u] punch request acknowledged; validation timeout starts now",
+        Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+#ifndef _clog_4_ARGS_TRACE_PunchRequestAcked
+#define _clog_4_ARGS_TRACE_PunchRequestAcked(uniqueId, arg1, encoded_arg_string, arg3)\
+tracepoint(CLOG_CONNECTION_C, PunchRequestAcked , arg1, arg3);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for PathChallengeResend
 // [conn][%p] Path[%u] re-sending PATH_CHALLENGE (%hhu of %u)
 // QuicTraceLogConnInfo(

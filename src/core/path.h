@@ -174,6 +174,31 @@ typedef struct QUIC_PATH {
     BOOLEAN StatelessPunchAttempt : 1;
 
     //
+    // The punch request this path was created for has not been acknowledged
+    // yet, so the path's validation clock is held: QuicConnPathValidationTimerUpdate
+    // and QuicConnProcessPathValidationTimerOperation both pass over the path
+    // while this is set, and QuicConnOnPunchRequestAcked restarts
+    // PathValidationStartTime from the acknowledgement and lets them see it
+    // again.
+    //
+    // Held rather than simply started later because the request waits on a
+    // path this endpoint does not control the state of. In #264 it waited on
+    // the relay path's congestion window, which an outage had filled with
+    // packets that were lost but not yet declared lost, so the frame did not
+    // leave until the next PTO probe four seconds later -- by which time the
+    // new path had spent all three PATH_CHALLENGEs and been removed, and the
+    // punch it had asked for arrived to open a mapping nobody was probing any
+    // more. Acknowledgement is the first moment this endpoint knows the server
+    // has been asked, which is what the validation budget is there to cover.
+    //
+    // Only the clock is held. The path still queues its first PATH_CHALLENGE
+    // when it is created: that probe costs nothing to spend early, and sending
+    // it is how a path that needs no punch at all -- an open firewall, an
+    // endpoint-independent mapping -- still validates in one round trip.
+    //
+    BOOLEAN PunchRequestUnacked : 1;
+
+    //
     // This path's local (remote) address has been announced to a trace with
     // ConnLocalAddrAdded (ConnRemoteAddrAdded), so QuicPathRemove may report it
     // leaving. Not every address a path holds has been: Paths[0] takes a local
