@@ -192,9 +192,11 @@ typedef struct QUIC_PATH {
     // has been asked, which is what the validation budget is there to cover.
     //
     // Only the clock is held. The path still queues its first PATH_CHALLENGE
-    // when it is created: that probe costs nothing to spend early, and sending
-    // it is how a path that needs no punch at all -- an open firewall, an
-    // endpoint-independent mapping -- still validates in one round trip.
+    // when it is created, which is how a path that needs no punch at all -- an
+    // open firewall, an endpoint-independent mapping -- still validates in one
+    // round trip. That probe does cost one of the three the budget allows, so
+    // QuicConnOnPunchRequestAcked sends another as the hold comes off rather
+    // than leaving the path to wait out an interval for its second.
     //
     BOOLEAN PunchRequestUnacked : 1;
 

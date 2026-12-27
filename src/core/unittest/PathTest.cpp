@@ -956,12 +956,15 @@ TEST_F(PunchPathTest, PunchAckStartsTheValidationClock)
     ASSERT_NE(UINT64_MAX, ValidationTimer());
 
     //
-    // The first PATH_CHALLENGE is not re-sent or re-counted. It went out when
-    // the path was created, which this does not change; what follows it is the
-    // second, one interval after the acknowledgement.
+    // And a PATH_CHALLENGE goes with it -- the best-timed probe the path gets,
+    // since the server punched when it read the request this acknowledges.
+    // Without consuming a retry: ChallengeCount stays where path creation put
+    // it, so the timer still owes the two it was going to send.
     //
+    ASSERT_TRUE(Path->SendChallenge);
     ASSERT_EQ(1, Path->ChallengeCount);
-    ASSERT_FALSE(Path->SendChallenge);
+    ASSERT_TRUE(
+        Connection.Send.SendFlags & QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
 }
 
 //
@@ -1008,11 +1011,14 @@ TEST_F(PunchPathTest, ValidationRetryWaitsForThePunchAck)
     ASSERT_FALSE(Path->SendChallenge);
 
     //
-    // Acknowledged, and the boundary is counted from there -- so the challenge
+    // Acknowledged, and the boundary is counted from there -- so the retry
     // that was not due a moment ago is still not due now, and the path is
-    // waiting on a timer rather than on nothing.
+    // waiting on a timer rather than on nothing. The challenge the
+    // acknowledgement itself queues is not one of the retries, which is what
+    // the unchanged count says.
     //
     QuicConnOnPunchRequestAcked(&Connection, Path->ID);
+    Path->SendChallenge = FALSE;
     QuicConnProcessPathValidationTimerOperation(&Connection);
     ASSERT_EQ(1, Path->ChallengeCount);
     ASSERT_FALSE(Path->SendChallenge);
@@ -1040,16 +1046,19 @@ TEST_F(PunchPathTest, PunchAckDoesNotRestartAValidatedPath)
     QUIC_PATH* Path = PreparePunchPath(Queued);
 
     //
-    // What QuicPathSetValid leaves behind, including the hold it clears.
+    // Validated with the hold still on, which QuicPathSetValid does not in
+    // fact leave behind -- it clears the hold itself, so the guard this
+    // exercises is the second line rather than the first. Set that way on
+    // purpose: with the hold cleared the call returns at the guard above and
+    // this test would pass with the IsPeerValidated branch deleted.
     //
     Path->IsPeerValidated = TRUE;
-    Path->PathValidationStartTime = 0;
-    Path->PunchRequestUnacked = FALSE;
 
     QuicConnOnPunchRequestAcked(&Connection, Path->ID);
 
-    ASSERT_EQ(0U, Path->PathValidationStartTime);
-    ASSERT_TRUE(Path->IsPeerValidated);
+    ASSERT_FALSE(Path->PunchRequestUnacked);
+    ASSERT_EQ(Queued, Path->PathValidationStartTime);
+    ASSERT_FALSE(Path->SendChallenge);
 }
 
 //

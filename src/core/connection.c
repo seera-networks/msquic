@@ -9862,16 +9862,34 @@ QuicConnPathValidationTimerUpdate(
 // had filled -- longer than the whole validation budget it was being charged
 // to. The punch arrived a second after the path it was for had been removed.
 //
-// Only the clock moves. The path has already sent its first PATH_CHALLENGE and
-// ChallengeCount stays where that left it, so the retries that follow are
-// spaced from the acknowledgement: the request having landed is the earliest
-// point at which a probe can expect to find a hole open.
+// A PATH_CHALLENGE goes out with the clock, and this is the best-timed probe
+// the path will get: the server punches the moment it reads the request, and
+// this acknowledgement comes from the same packet, so the hole opened a round
+// trip ago and the probe reaches it before anything can time it out again.
+// Without it the next challenge waits a full interval -- a second with the
+// default initial RTT -- for a hole that is already open, and the path spends
+// only two of its QUIC_PATH_VALIDATION_PTO_COUNT probes on a server that has
+// actually been asked. The one sent when the path was created was spent into a
+// firewall nobody had asked to open, which is what the hold exists to stop
+// being the whole budget; it is not what starts the retry schedule.
+//
+// ChallengeCount is left where path creation put it, so this does not consume
+// a retry: the two the timer still owes are spaced from the acknowledgement,
+// and Path->Challenge is unchanged so a response to either copy matches.
 //
 // Nothing here bounds the hold, and nothing needs to. The request is
 // retransmitted on every loss declaration and rides whichever path
 // QuicConnChoosePath picks, so the acknowledgement arrives as long as any path
 // still carries the connection -- and when none does, the disconnect timeout
 // takes the connection and every path on it, this one included.
+//
+// That timeout is what reclaims a held path, rather than the validation
+// timeout that used to: its binding, its destination CID and its path ID are
+// held for as long as the hold lasts, and the CID retirement a failed punch
+// attempt owes (below, on the give-up branch) does not happen for a path that
+// never gets there. Accepted rather than overlooked -- the only way the
+// acknowledgement does not come is that no path can carry it, and a connection
+// in that state is being torn down anyway.
 //
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
@@ -9904,6 +9922,8 @@ QuicConnOnPunchRequestAcked(
     }
 
     Path->PathValidationStartTime = CxPlatTimeUs64();
+    Path->SendChallenge = TRUE;
+    QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
 
     QuicTraceLogConnInfo(
         PunchRequestAcked,
