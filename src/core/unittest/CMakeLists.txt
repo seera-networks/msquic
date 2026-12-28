@@ -3,6 +3,7 @@
 
 set(SOURCES
     main.cpp
+    AckTrackerTest.cpp
     AllowanceTest.cpp
     BbrTest.cpp
     CubicTest.cpp

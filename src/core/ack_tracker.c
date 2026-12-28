@@ -340,6 +340,12 @@ QuicAckTrackerAckFrameEncode(
     }
 
     Tracker->AlreadyWrittenAckFrame = TRUE;
+    //
+    // The path ID this frame acknowledges, which is the one the frame itself
+    // names and not the one the carrying packet is sent on.
+    //
+    Builder->Metadata->Frames[Builder->Metadata->FrameCount].ACK.PathID =
+        PacketSpace->PathID->ID;
     Tracker->LargestPacketNumberAcknowledged =
         Builder->Metadata->Frames[Builder->Metadata->FrameCount].ACK.LargestAckedPacketNumber =
         QuicRangeGetMax(&Tracker->PacketNumbersToAck);

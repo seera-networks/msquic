@@ -271,6 +271,20 @@ QuicPathIDSetNewLocalPathID(
         QUIC_PATHID** NewPathID
     );
 
+//
+// Finds a path id already in the set, with a lookup reference, or returns NULL.
+// Unlike the two below it asks nothing about whether the path id is one either
+// end was allowed to open: it is for a path id this connection has a record of
+// rather than one it is trying to use for the first time.
+//
+_IRQL_requires_max_(DISPATCH_LEVEL)
+_Ret_maybenull_
+QUIC_PATHID*
+QuicPathIDSetLookupPathID(
+    _Inout_ QUIC_PATHID_SET* PathIDSet,
+    _In_ uint32_t Id
+    );
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 _Success_(return != NULL)
 QUIC_PATHID*
