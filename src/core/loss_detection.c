@@ -617,6 +617,74 @@ QuicLossDetectionOnPacketSent(
     QuicLossValidate(LossDetection);
 }
 
+//
+// Applies the acknowledgement of an ACK or PATH_ACK frame to the ack tracker of
+// the path ID the frame acknowledged.
+//
+// That is not always the path ID whose packet number space the carrying packet
+// belongs to. With multipath, QuicSendWritePathAckFrames writes a PATH_ACK for
+// every path ID that has packets to acknowledge into whichever packet is being
+// built, which RFC 10069 section 3.4 allows because the frame names the path ID
+// it acknowledges. Applying every frame of such a packet to the carrier's
+// tracker instead raised that tracker's floor to another path ID's largest
+// acknowledged packet number -- far ahead of its own, since a path ID opened
+// later starts its numbering at zero. QuicAckTrackerOnAckFrameAcked then
+// dropped received packet numbers that had never been acknowledged, and when an
+// ack-eliciting one was among them it also zeroed
+// AckElicitingPacketsToAcknowledge and cancelled the delayed ACK timer, so that
+// packet was never acknowledged at all and the peer abandoned the path ID a
+// disconnect timeout later. That is #267.
+//
+// Not declared in a header: nothing outside this file calls it, and the unit
+// test declares it itself.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicLossDetectionOnAckFrameAcked(
+    _In_ QUIC_PATHID* LossPathID,
+    _In_ QUIC_ENCRYPT_LEVEL EncryptLevel,
+    _In_ const QUIC_SENT_FRAME_METADATA* Frame
+    )
+{
+    QUIC_PATHID* AckedPathID = LossPathID;
+
+    if (Frame->ACK.PathID != LossPathID->ID) {
+        //
+        // Looked up, the way every other frame that records a path ID resolves
+        // it on acknowledgement. Without multipath there is only path ID 0 to
+        // find, so this is the multipath case alone.
+        //
+        BOOLEAN FatalError = FALSE;
+        AckedPathID =
+            QuicPathIDSetGetPathIDForLocal(
+                &LossPathID->Connection->PathIDs,
+                Frame->ACK.PathID,
+                &FatalError);
+        CXPLAT_DBG_ASSERT(!FatalError);
+        if (AckedPathID == NULL) {
+            //
+            // The path ID has been closed since the frame was written, and its
+            // packet number spaces went with it. Nothing is left to tell.
+            //
+            return;
+        }
+    }
+
+    //
+    // The space can be gone while the path ID is not: only path ID 0 ever has
+    // the handshake levels, and it gives them up when those keys are discarded.
+    //
+    if (AckedPathID->Packets[EncryptLevel] != NULL) {
+        QuicAckTrackerOnAckFrameAcked(
+            &AckedPathID->Packets[EncryptLevel]->AckTracker,
+            Frame->ACK.LargestAckedPacketNumber);
+    }
+
+    if (AckedPathID != LossPathID) {
+        QuicPathIDRelease(AckedPathID, QUIC_PATHID_REF_LOOKUP);
+    }
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
 QuicLossDetectionOnPacketAcknowledged(
@@ -669,9 +737,10 @@ QuicLossDetectionOnPacketAcknowledged(
 
         case QUIC_FRAME_ACK:
         case QUIC_FRAME_ACK_1:
-            QuicAckTrackerOnAckFrameAcked(
-                &LossPathID->Packets[EncryptLevel]->AckTracker,
-                Packet->Frames[i].ACK.LargestAckedPacketNumber);
+            QuicLossDetectionOnAckFrameAcked(
+                LossPathID,
+                EncryptLevel,
+                &Packet->Frames[i]);
             break;
 
         case QUIC_FRAME_RESET_STREAM:

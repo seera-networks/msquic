@@ -23,6 +23,17 @@ typedef struct QUIC_SENT_FRAME_METADATA {
     union {
         struct {
             uint64_t LargestAckedPacketNumber;
+            //
+            // Which path ID's packet number space this frame acknowledged, so
+            // that the acknowledgement of the frame reaches that path ID's ack
+            // tracker. With multipath one 1-RTT packet carries a PATH_ACK for
+            // every path ID that had packets to acknowledge, not only for the
+            // path ID it is sent on, and the frames of one packet are
+            // indistinguishable without this.
+            //
+            // 32 bits to match QUIC_PATHID.ID.
+            //
+            uint32_t PathID;
         } ACK;
         struct {
             QUIC_STREAM* Stream;
