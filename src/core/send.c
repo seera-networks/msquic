@@ -2410,6 +2410,110 @@ typedef enum QUIC_SEND_RESULT {
 
 } QUIC_SEND_RESULT;
 
+//
+// A stateless punch request is queued for one path and sent on another -- the
+// validated path the connection is already using -- so the new path's
+// validation budget is spent waiting on a congestion window it has no part in.
+// In #264 that window belonged to a relay path an outage had filled with
+// packets that were lost but not yet declared lost, and the request sat behind
+// them: QuicSendFlush masks SendFlags down to QUIC_CONN_SEND_FLAGS_BYPASS_CC
+// whenever the builder has no allowance, the request's flag is not in that set,
+// so every flush dropped it and left it queued. Nothing could reopen the window
+// either, because nothing could be sent to be acknowledged. The first thing
+// that could send was the next PTO probe, and the outage had already backed
+// that off to round 7 -- 3.4 seconds away. The request finally left at +4.0 s
+// and was acknowledged 4.7 ms later: the network had been fine since +1.65 s.
+//
+// So the request is given the same exemption a PTO probe gives itself. That is
+// the mechanism RFC 9002 section 7 names for sending past the window, and the
+// one msquic already uses for probes, rather than a second bypass set with
+// different rules.
+//
+// Granted per flush instead of once where the request is queued, because the
+// queueing site cannot know which path will carry it, a lost request is
+// re-queued from loss detection without passing that site again, and
+// QuicSendStatelessPunchPending already re-raises the flag here for exactly
+// these reasons.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+QuicSendGrantPunchRequestExemption(
+    _In_ QUIC_SEND* Send,
+    _In_ QUIC_PATH* Path
+    )
+{
+    QUIC_CONNECTION* Connection = QuicSendGetConnection(Send);
+
+    if (!(Send->SendFlags & QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW)) {
+        return FALSE;
+    }
+
+    //
+    // The flag alone is not enough to act on. QuicSendFlush only ever raises it
+    // -- unlike PATH_CIDS_BLOCKED just below, nothing lowers it when the last
+    // path that asked for a punch has gone away -- so it can be set with
+    // nothing pending behind it. A full window used to hide that, by masking
+    // the flag away before anything was built; unmasking it instead would build
+    // a control packet the writer then frames nothing into, which is what the
+    // assert at the end of QuicSendWriteFrames is about.
+    //
+    if (!QuicSendStatelessPunchPending(Connection)) {
+        return FALSE;
+    }
+
+    //
+    // And not when amplification protection is going to stop the flush anyway.
+    // Its check is the first thing in the send loop and it breaks before
+    // building anything, which would leave the exemption behind for whatever
+    // sends next to spend. A punch request leaves on a validated path, whose
+    // allowance is UINT32_MAX, so this is insurance rather than a case being
+    // handled.
+    //
+    if (Path->Allowance < QuicPathGetMinSendAllowance(Path)) {
+        return FALSE;
+    }
+
+    //
+    // Only when the window is actually full. An open window needs nothing, and
+    // an exemption granted anyway would be spent on the next packet to leave
+    // whether or not it carried the request.
+    //
+    // This also keeps a PTO probe's exemption intact without having to read it:
+    // QuicCongestionControlCanSend is true whenever exemptions remain, so a
+    // path that is already exempt is never reached here, and the assignment
+    // below can never cut a probe's two packets down to one.
+    //
+    if (QuicCongestionControlCanSend(&Path->PathID->CongestionControl)) {
+        return FALSE;
+    }
+
+    //
+    // One packet, matching the one request the writer frames per packet. A
+    // connection with a second request queued gets a flush of its own
+    // (REASON_CONNECTION_FLAGS) that comes back through here for its own.
+    //
+    // One packet, not one frame: as with a probe's exemption, the packet is
+    // whatever the flush fills it with. The request is not even guaranteed to
+    // be in it -- QuicSendWriteFrames writes ACKs and the connection-ID frames
+    // first, and ten of those fill the packet on their own -- and once it is
+    // written the same packet goes on to take other control frames and up to a
+    // full MTU of stream data the window had been holding back. So the cost is
+    // a datagram over the window per queued request, plus one each time loss
+    // detection re-queues one, which is the cost the stack already accepts
+    // twice over for every probe round. The end of QuicSendFlush is where a
+    // packet that went out without the request in it is noticed.
+    //
+    QuicCongestionControlSetExemption(&Path->PathID->CongestionControl, 1);
+
+    QuicTraceLogConnInfo(
+        PunchRequestExempted,
+        Connection,
+        "Path[%u] is over its congestion window; exempting a packet for the punch request",
+        Path->ID);
+
+    return TRUE;
+}
+
 #pragma warning(push)
 #pragma warning(disable:6001) // SAL is confused by the QuicConnAddRef followed by QuicConnRelease.
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -2648,6 +2752,22 @@ QuicSendFlush(
         QuicSendPathKeepAlives(Send);
     }
 
+    //
+    // Here, and not earlier, because everything above builds packets of its own
+    // on the paths it visits -- a challenge, a response, an MTU probe, a keep
+    // alive. An exemption granted before them would be spent by whichever of
+    // them happens to be sending on this path, and the request would be back to
+    // waiting for a PTO probe. It cannot usefully go later either: the mask it
+    // exists to avoid is applied in the first turn of the loop below.
+    //
+    // QMux is excluded the way the other path ID derefs in this function are.
+    // A QMux connection has no path IDs and so no congestion control to exempt.
+    //
+    BOOLEAN ExemptedPunchRequest = FALSE;
+    if (!QuicConnIsQMux(Connection)) {
+        ExemptedPunchRequest = QuicSendGrantPunchRequestExemption(Send, Path);
+    }
+
     QUIC_PACKET_BUILDER Builder = { 0 };
     if (!QuicPacketBuilderInitialize(&Builder, Connection, Path)) {
         //
@@ -2878,6 +2998,28 @@ QuicSendFlush(
         //
         // Initial keys were discarded mid-flush, which may have freed
         // send allowance. Schedule a new flush if anything is still queued.
+        //
+        Result = QUIC_SEND_INCOMPLETE;
+    }
+
+    if (ExemptedPunchRequest &&
+        (Send->SendFlags & QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW) &&
+        QuicSendStatelessPunchPending(Connection)) {
+        //
+        // The exemption was spent on a packet that did not end up carrying the
+        // request -- ten connection-ID frames ahead of it fill a packet on
+        // their own, and right after the rebinding that provokes a punch is
+        // exactly when a batch of those is queued. The window is full again, so
+        // the next turn of the loop masked the flag away and the flush stopped
+        // with nothing queued to bring it back.
+        //
+        // Asking for another flush is what the exemption was for. It cannot
+        // spin: each flush starts a fresh packet, and the frames that crowded
+        // the request out were written and their flags cleared, so there are
+        // strictly fewer of them in front of it next time. Without this the
+        // request would wait for whatever sends next, which in #264's case was
+        // a PTO probe three seconds away -- the stall this whole change is
+        // about, reached by a narrower door.
         //
         Result = QUIC_SEND_INCOMPLETE;
     }

@@ -144,6 +144,26 @@ tracepoint(CLOG_SEND_C, MtuProbeTruncated , arg1, arg3, arg4, arg5);\
 
 
 /*----------------------------------------------------------
+// Decoder Ring for PunchRequestExempted
+// [conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request
+// QuicTraceLogConnInfo(
+        PunchRequestExempted,
+        Connection,
+        "Path[%u] is over its congestion window; exempting a packet for the punch request",
+        Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+#ifndef _clog_4_ARGS_TRACE_PunchRequestExempted
+#define _clog_4_ARGS_TRACE_PunchRequestExempted(uniqueId, arg1, encoded_arg_string, arg3)\
+tracepoint(CLOG_SEND_C, PunchRequestExempted , arg1, arg3);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for EcnValidationUnknown
 // [conn][%p] ECN unknown.
 // QuicTraceLogConnInfo(

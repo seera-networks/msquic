@@ -1097,3 +1097,157 @@ TEST_F(PunchPathTest, PunchAckIgnoresEveryOtherPath)
     ASSERT_TRUE(Path->PunchRequestUnacked);
     ASSERT_EQ(Held, Path->PathValidationStartTime);
 }
+
+//
+// The other half of #264: a punch request queued while the path that has to
+// carry it is over its congestion window. The window belongs to the path the
+// connection is already running on, and the request is for a different path
+// entirely, so nothing about the request's own urgency is visible to it.
+//
+// Slot 0 is that carrying path, and the fixture's path id holds the congestion
+// control both slots share -- which is what makes these tests short: filling
+// slot 0's window is filling the one the exemption is granted on.
+//
+class PunchSendTest : public PathTest {
+protected:
+    void SetUp() override
+    {
+        PathTest::SetUp();
+        InitializePaths(2);
+        //
+        // What QuicPathSetValid leaves a validated path with, and a punch
+        // request only ever leaves on one. A zeroed path has no allowance at
+        // all, which amplification protection reads as "send nothing".
+        //
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].Allowance = UINT32_MAX;
+        }
+    }
+
+    QUIC_PATH* CarryingPath()
+    {
+        return &Connection.Paths.Paths[0];
+    }
+
+    QUIC_PATH* PunchedPath()
+    {
+        return &Connection.Paths.Paths[1];
+    }
+
+    //
+    // Overfilled rather than filled exactly, so that the test does not have to
+    // reproduce Cubic's initial window arithmetic to know it is blocked.
+    //
+    void FillTheWindow()
+    {
+        QuicCongestionControlOnDataSent(&PathID.CongestionControl, 1000000);
+        ASSERT_FALSE(QuicCongestionControlCanSend(&PathID.CongestionControl));
+    }
+
+    //
+    // Both halves of a queued request: the path that is waiting for one, and
+    // the connection flag QuicSendFlush raises for it.
+    //
+    void QueueAPunchRequest()
+    {
+        PunchedPath()->SendStatelessPunch = TRUE;
+        Connection.Send.SendFlags |= QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW;
+    }
+
+    uint8_t Exemptions() const
+    {
+        return QuicCongestionControlGetExemptions(&PathID.CongestionControl);
+    }
+};
+
+//
+// The case the issue is about. One packet's worth of exemption, which is what
+// the writer needs and no more, and the window reports it can send again so
+// the flush does not mask the flag away.
+//
+TEST_F(PunchSendTest, PunchRequestLeavesAFullWindow)
+{
+    FillTheWindow();
+    QueueAPunchRequest();
+
+    ASSERT_TRUE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(1, Exemptions());
+    ASSERT_TRUE(QuicCongestionControlCanSend(&PathID.CongestionControl));
+}
+
+//
+// An open window carries the request on its own. An exemption granted here
+// would survive to be spent on the next packet to leave, which need not be the
+// one with the request in it.
+//
+TEST_F(PunchSendTest, PunchRequestNeedsNothingFromAnOpenWindow)
+{
+    QueueAPunchRequest();
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
+}
+
+//
+// Nothing queued, nothing granted. Every flush reaches this, not just the ones
+// with a request to send.
+//
+TEST_F(PunchSendTest, NoPunchRequestLeavesTheWindowAlone)
+{
+    FillTheWindow();
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
+    ASSERT_FALSE(QuicCongestionControlCanSend(&PathID.CongestionControl));
+}
+
+//
+// A PTO probe exempts two packets. A flush that lands while those are still
+// unspent must not assign its one over them, which is why the guard asks
+// whether the path can send rather than whether the window is full.
+//
+TEST_F(PunchSendTest, PunchRequestDoesNotCutAProbeExemptionDown)
+{
+    FillTheWindow();
+    QuicCongestionControlSetExemption(&PathID.CongestionControl, 2);
+    QueueAPunchRequest();
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(2, Exemptions());
+}
+
+//
+// The flag outliving the path that asked. QuicSendFlush raises it and the
+// writer takes it down, but nothing lowers it when the last waiting path is
+// removed in between -- and a flush that unmasks it with nothing behind it
+// builds a control packet the writer frames nothing into.
+//
+TEST_F(PunchSendTest, PunchRequestNeedsAPathStillWaitingForOne)
+{
+    FillTheWindow();
+    QueueAPunchRequest();
+    PunchedPath()->SendStatelessPunch = FALSE;
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
+}
+
+//
+// Amplification protection stops the send loop before it builds anything, so an
+// exemption granted here would be left behind for whatever sends next to spend.
+//
+TEST_F(PunchSendTest, PunchRequestWaitsForAnAmplificationAllowance)
+{
+    FillTheWindow();
+    QueueAPunchRequest();
+    CarryingPath()->Allowance = 0;
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
+}
