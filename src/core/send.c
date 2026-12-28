@@ -2410,6 +2410,79 @@ typedef enum QUIC_SEND_RESULT {
 
 } QUIC_SEND_RESULT;
 
+//
+// A stateless punch request is queued for one path and sent on another -- the
+// validated path the connection is already using -- so the new path's
+// validation budget is spent waiting on a congestion window it has no part in.
+// In #264 that window belonged to a relay path an outage had filled with
+// packets that were lost but not yet declared lost, and the request sat behind
+// them: QuicSendFlush masks SendFlags down to QUIC_CONN_SEND_FLAGS_BYPASS_CC
+// whenever the builder has no allowance, the request's flag is not in that set,
+// so every flush dropped it and left it queued. Nothing could reopen the window
+// either, because nothing could be sent to be acknowledged. The first thing
+// that could send was the next PTO probe, and the outage had already backed
+// that off to round 7 -- 3.4 seconds away. The request finally left at +4.0 s
+// and was acknowledged 4.7 ms later: the network had been fine since +1.65 s.
+//
+// So the request is given the same exemption a PTO probe gives itself. That is
+// the mechanism RFC 9002 section 7 names for sending past the window, and the
+// one msquic already uses for probes, rather than a second bypass set with
+// different rules.
+//
+// Granted per flush instead of once where the request is queued, because the
+// queueing site cannot know which path will carry it, a lost request is
+// re-queued from loss detection without passing that site again, and
+// QuicSendStatelessPunchPending already re-raises the flag here for exactly
+// these reasons.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+QuicSendGrantPunchRequestExemption(
+    _In_ QUIC_SEND* Send,
+    _In_ QUIC_PATH* Path
+    )
+{
+    if (!(Send->SendFlags & QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW)) {
+        return FALSE;
+    }
+
+    //
+    // Only when the window is actually full. An open window needs nothing, and
+    // an exemption granted anyway would be spent on the next packet to leave
+    // whether or not it carried the request.
+    //
+    // This also keeps a PTO probe's exemption intact without having to read it:
+    // QuicCongestionControlCanSend is true whenever exemptions remain, so a
+    // path that is already exempt is never reached here, and the assignment
+    // below can never cut a probe's two packets down to one.
+    //
+    if (QuicCongestionControlCanSend(&Path->PathID->CongestionControl)) {
+        return FALSE;
+    }
+
+    //
+    // One packet, which is exactly what the request needs: the writer frames at
+    // most one request per packet, and a connection with a second request
+    // queued gets a flush of its own (REASON_CONNECTION_FLAGS) that comes back
+    // through here for its own exemption.
+    //
+    // So what this can put over the window is one small packet per queued
+    // request, plus one more each time loss detection re-queues one. The frame
+    // is a few dozen bytes and needs no padding -- the probe it provokes is the
+    // server's to send -- which is why a request is let out of a full window
+    // where a PATH_CHALLENGE, at a full datagram, is not.
+    //
+    QuicCongestionControlSetExemption(&Path->PathID->CongestionControl, 1);
+
+    QuicTraceLogConnInfo(
+        PunchRequestExempted,
+        QuicSendGetConnection(Send),
+        "Path[%u] is over its congestion window; exempting a packet for the punch request",
+        Path->ID);
+
+    return TRUE;
+}
+
 #pragma warning(push)
 #pragma warning(disable:6001) // SAL is confused by the QuicConnAddRef followed by QuicConnRelease.
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -2646,6 +2719,21 @@ QuicSendFlush(
     if (Send->SendFlags & QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE) {
         Send->SendFlags &= ~QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE;
         QuicSendPathKeepAlives(Send);
+    }
+
+    //
+    // Here, and not earlier, because everything above builds packets of its own
+    // on the paths it visits -- a challenge, a response, an MTU probe, a keep
+    // alive. An exemption granted before them would be spent by whichever of
+    // them happens to be sending on this path, and the request would be back to
+    // waiting for a PTO probe. It cannot usefully go later either: the mask it
+    // exists to avoid is applied in the first turn of the loop below.
+    //
+    // QMux is excluded the way the other path ID derefs in this function are.
+    // A QMux connection has no path IDs and so no congestion control to exempt.
+    //
+    if (!QuicConnIsQMux(Connection)) {
+        (void)QuicSendGrantPunchRequestExemption(Send, Path);
     }
 
     QUIC_PACKET_BUILDER Builder = { 0 };

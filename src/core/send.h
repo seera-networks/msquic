@@ -506,6 +506,22 @@ QuicSendFlush(
     );
 
 //
+// Lets a queued stateless punch request out of a full congestion window, by
+// granting the path about to carry it the same one-packet exemption a PTO
+// probe grants itself. Returns TRUE if an exemption was granted.
+//
+// Declared here rather than kept static in send.c because the unit test calls
+// it: the condition it decides is a congestion-control state that is hard to
+// reach through QuicSendFlush, and easy to set up directly.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+BOOLEAN
+QuicSendGrantPunchRequestExemption(
+    _In_ QUIC_SEND* Send,
+    _In_ QUIC_PATH* Path
+    );
+
+//
 // Starts the delayed ACK timer if not already running.
 //
 _IRQL_requires_max_(DISPATCH_LEVEL)

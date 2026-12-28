@@ -129,6 +129,29 @@ TRACEPOINT_EVENT(CLOG_SEND_C, MtuProbeTruncated,
 
 
 /*----------------------------------------------------------
+// Decoder Ring for PunchRequestExempted
+// [conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request
+// QuicTraceLogConnInfo(
+        PunchRequestExempted,
+        QuicSendGetConnection(Send),
+        "Path[%u] is over its congestion window; exempting a packet for the punch request",
+        Path->ID);
+// arg1 = arg1 = QuicSendGetConnection(Send) = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_SEND_C, PunchRequestExempted,
+    TP_ARGS(
+        const void *, arg1,
+        unsigned int, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
+        ctf_integer(unsigned int, arg3, arg3)
+    )
+)
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for EcnValidationUnknown
 // [conn][%p] ECN unknown.
 // QuicTraceLogConnInfo(

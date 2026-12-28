@@ -11872,6 +11872,22 @@
       ],
       "macroName": "QuicTraceLogConnInfo"
     },
+    "PunchRequestExempted": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request",
+      "UniqueId": "PunchRequestExempted",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
     "PunchRequestPacketTooSmall": {
       "ModuleProperites": {},
       "TraceString": "[conn][%p] Punch request packet too small to answer within (%hu)",
@@ -20105,6 +20121,11 @@
         "UniquenessHash": "256cbd1e-ed7a-a28a-deaf-d288f563eaae",
         "TraceID": "PunchRequestAcked",
         "EncodingString": "[conn][%p] Path[%u] punch request acknowledged; validation timeout starts now"
+      },
+      {
+        "UniquenessHash": "69804b22-1dad-7c04-2b98-07b2e7514237",
+        "TraceID": "PunchRequestExempted",
+        "EncodingString": "[conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request"
       },
       {
         "UniquenessHash": "df47f75f-4079-4b2b-83a2-2e60810773e2",
