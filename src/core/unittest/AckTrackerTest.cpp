@@ -310,3 +310,30 @@ TEST_F(AckTrackerTest, AFrameForADiscardedPacketSpaceChangesNothing)
     EXPECT_TRUE(Connection.Send.DelayedAckTimerActive);
     EXPECT_TRUE(HasPacketToAck(AheadSpace, AheadLargest));
 }
+
+//
+// A frame for a path ID above PeerMaxPathID. That limit bounds the path IDs
+// this end opens; the ones the peer opens are bounded by the MaxPathID this end
+// advertised, so a peer that advertises the smaller of the two leaves path IDs
+// in the set that are above it. Resolving one of those through
+// QuicPathIDSetGetPathIDForLocal, as the other path-ID-bearing frames do, would
+// call it a violation and close the connection.
+//
+// Arranged the other way around from the tests above -- a packet on path ID 0
+// carrying path ID 2's ACK -- because it is the path ID being looked up that
+// has to be the high one.
+//
+TEST_F(AckTrackerTest, APathIdAboveThePeersLimitIsStillFound)
+{
+    Connection.PathIDs.PeerMaxPathID = 0;
+
+    const QUIC_SENT_FRAME_METADATA Frame = AckFrame(CarrierId, CarrierLargest);
+    QuicLossDetectionOnAckFrameAcked(
+        &AheadPathID, QUIC_ENCRYPT_LEVEL_1_RTT, &Frame);
+
+    EXPECT_FALSE(HasPacketToAck(CarrierSpace, CarrierLargest));
+    EXPECT_TRUE(HasPacketToAck(CarrierSpace, CarrierPending));
+    EXPECT_TRUE(HasPacketToAck(AheadSpace, AheadLargest));
+    EXPECT_TRUE(Connection.Send.DelayedAckTimerActive);
+    EXPECT_FALSE(Connection.State.ClosedLocally);
+}

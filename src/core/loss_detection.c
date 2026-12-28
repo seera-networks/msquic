@@ -650,17 +650,25 @@ QuicLossDetectionOnAckFrameAcked(
 
     if (Frame->ACK.PathID != LossPathID->ID) {
         //
-        // Looked up, the way every other frame that records a path ID resolves
-        // it on acknowledgement. Without multipath there is only path ID 0 to
-        // find, so this is the multipath case alone.
+        // Looked up without a limit check, which the other frames that record a
+        // path ID do not do: they use QuicPathIDSetGetPathIDForLocal, and that
+        // one refuses a path ID above PeerMaxPathID -- the limit the peer
+        // granted us -- with a transport error.
         //
-        BOOLEAN FatalError = FALSE;
+        // An ACK frame is written for every path ID in the set, including the
+        // ones the peer opened, and those are bounded by our own MaxPathID
+        // instead. A peer that advertises a smaller initial_max_path_id than
+        // the one it is given can hold a path ID above PeerMaxPathID that way,
+        // and acknowledging that path ID's own ACK frame is not something
+        // either limit has anything to say about.
+        //
+        // Without multipath there is only path ID 0 to find, so this is the
+        // multipath case alone.
+        //
         AckedPathID =
-            QuicPathIDSetGetPathIDForLocal(
+            QuicPathIDSetLookupPathID(
                 &LossPathID->Connection->PathIDs,
-                Frame->ACK.PathID,
-                &FatalError);
-        CXPLAT_DBG_ASSERT(!FatalError);
+                Frame->ACK.PathID);
         if (AckedPathID == NULL) {
             //
             // The path ID has been closed since the frame was written, and its
