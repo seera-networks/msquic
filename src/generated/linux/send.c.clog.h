@@ -148,10 +148,10 @@ tracepoint(CLOG_SEND_C, MtuProbeTruncated , arg1, arg3, arg4, arg5);\
 // [conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request
 // QuicTraceLogConnInfo(
         PunchRequestExempted,
-        QuicSendGetConnection(Send),
+        Connection,
         "Path[%u] is over its congestion window; exempting a packet for the punch request",
         Path->ID);
-// arg1 = arg1 = QuicSendGetConnection(Send) = arg1
+// arg1 = arg1 = Connection = arg1
 // arg3 = arg3 = Path->ID = arg3
 ----------------------------------------------------------*/
 #ifndef _clog_4_ARGS_TRACE_PunchRequestExempted

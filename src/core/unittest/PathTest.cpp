@@ -1114,11 +1114,24 @@ protected:
     {
         PathTest::SetUp();
         InitializePaths(2);
+        //
+        // What QuicPathSetValid leaves a validated path with, and a punch
+        // request only ever leaves on one. A zeroed path has no allowance at
+        // all, which amplification protection reads as "send nothing".
+        //
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].Allowance = UINT32_MAX;
+        }
     }
 
     QUIC_PATH* CarryingPath()
     {
         return &Connection.Paths.Paths[0];
+    }
+
+    QUIC_PATH* PunchedPath()
+    {
+        return &Connection.Paths.Paths[1];
     }
 
     //
@@ -1131,8 +1144,13 @@ protected:
         ASSERT_FALSE(QuicCongestionControlCanSend(&PathID.CongestionControl));
     }
 
+    //
+    // Both halves of a queued request: the path that is waiting for one, and
+    // the connection flag QuicSendFlush raises for it.
+    //
     void QueueAPunchRequest()
     {
+        PunchedPath()->SendStatelessPunch = TRUE;
         Connection.Send.SendFlags |= QUIC_CONN_SEND_FLAG_STATELESS_PUNCH_ME_NOW;
     }
 
@@ -1200,4 +1218,36 @@ TEST_F(PunchSendTest, PunchRequestDoesNotCutAProbeExemptionDown)
     ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
 
     ASSERT_EQ(2, Exemptions());
+}
+
+//
+// The flag outliving the path that asked. QuicSendFlush raises it and the
+// writer takes it down, but nothing lowers it when the last waiting path is
+// removed in between -- and a flush that unmasks it with nothing behind it
+// builds a control packet the writer frames nothing into.
+//
+TEST_F(PunchSendTest, PunchRequestNeedsAPathStillWaitingForOne)
+{
+    FillTheWindow();
+    QueueAPunchRequest();
+    PunchedPath()->SendStatelessPunch = FALSE;
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
+}
+
+//
+// Amplification protection stops the send loop before it builds anything, so an
+// exemption granted here would be left behind for whatever sends next to spend.
+//
+TEST_F(PunchSendTest, PunchRequestWaitsForAnAmplificationAllowance)
+{
+    FillTheWindow();
+    QueueAPunchRequest();
+    CarryingPath()->Allowance = 0;
+
+    ASSERT_FALSE(QuicSendGrantPunchRequestExemption(&Connection.Send, CarryingPath()));
+
+    ASSERT_EQ(0, Exemptions());
 }

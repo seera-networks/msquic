@@ -133,10 +133,10 @@ TRACEPOINT_EVENT(CLOG_SEND_C, MtuProbeTruncated,
 // [conn][%p] Path[%u] is over its congestion window; exempting a packet for the punch request
 // QuicTraceLogConnInfo(
         PunchRequestExempted,
-        QuicSendGetConnection(Send),
+        Connection,
         "Path[%u] is over its congestion window; exempting a packet for the punch request",
         Path->ID);
-// arg1 = arg1 = QuicSendGetConnection(Send) = arg1
+// arg1 = arg1 = Connection = arg1
 // arg3 = arg3 = Path->ID = arg3
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_SEND_C, PunchRequestExempted,
