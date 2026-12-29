@@ -1340,6 +1340,31 @@ QuicTestMultipath(
 
     PathProbeHelper* ProbeHelper = new(std::nothrow) PathProbeHelper(SecondLocalAddr.GetPort());
 
+    //
+    // The drop count as it stands before the path this test is about exists,
+    // so that what is checked below is what the new path did and not what the
+    // handshake did.
+    //
+    // RecvDroppedPackets counts every packet the connection could not take,
+    // and a packet protected with a key that has already been discarded is one
+    // of those. The client discards its Initial keys the moment it sends its
+    // first Handshake packet, as RFC 9000 9.1 requires, so on a path that
+    // loses anything the server's retransmitted Initial arrives undecryptable
+    // and is counted. That is ordinary QUIC, not a fault, and it is invisible
+    // only on loopback, where nothing is lost and nothing is retransmitted.
+    //
+    // #270 saw exactly that on the XDP leg: the retransmitted Initial was
+    // dropped 26 ms after the key went, and 330 ms before the ADD_PATH below.
+    //
+    QUIC_STATISTICS_V2 Stats;
+    uint32_t Size = sizeof(Stats);
+    TEST_QUIC_SUCCEEDED(
+        Connection.GetParam(
+            QUIC_PARAM_CONN_STATISTICS_V2_PLAT,
+            &Size,
+            &Stats));
+    const uint64_t DroppedBeforeAddPath = Stats.RecvDroppedPackets;
+
     QUIC_STATUS Status = QUIC_STATUS_SUCCESS;
 
     QUIC_PATH_PARAM PathParam = { &SecondLocalAddr.SockAddr, &PairAddr.SockAddr };
@@ -1362,14 +1387,18 @@ QuicTestMultipath(
     TEST_TRUE(ProbeHelper->ClientReceiveProbeEvent.WaitTimeout(TestWaitTimeout));
     delete ProbeHelper;
 
-    QUIC_STATISTICS_V2 Stats;
-    uint32_t Size = sizeof(Stats);
+    //
+    // Nothing the new path carried was dropped. The probe events above say the
+    // challenge and the response got through; this says the rest of what
+    // arrived while the path was being added and validated did too.
+    //
+    Size = sizeof(Stats);
     TEST_QUIC_SUCCEEDED(
         Connection.GetParam(
             QUIC_PARAM_CONN_STATISTICS_V2_PLAT,
             &Size,
             &Stats));
-    TEST_EQUAL(Stats.RecvDroppedPackets, 0);
+    TEST_EQUAL(Stats.RecvDroppedPackets, DroppedBeforeAddPath);
 
     TEST_TRUE(Context.PathAddedEvent.WaitTimeout(1500));
     TEST_TRUE(ClientContext.PathAddedEvent.WaitTimeout(1500));
