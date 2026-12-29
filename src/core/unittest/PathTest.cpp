@@ -1253,12 +1253,10 @@ TEST_F(PunchSendTest, PunchRequestWaitsForAnAmplificationAllowance)
 }
 
 //
-// #237: the per-path keep alive stops on every path of a connection once one
-// path leaves QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE raised behind it.
-//
-// This fixture reaches QuicSendQueueFlush for real, which the other fixtures
-// in this file deliberately do not, because the flush is the whole of what the
-// fix is. Three things make that safe without a worker:
+// The fixtures below reach QuicSendQueueFlush for real, which the other
+// fixtures in this file deliberately do not, because in both of the bugs they
+// cover the missing flush is the whole of what the fix is. Three things make
+// that safe without a worker:
 //
 //   - Partition.OperPool is initialized, so QuicConnAllocOperation has
 //     somewhere to allocate the FLUSH_SEND operation from, and the partition's
@@ -1278,10 +1276,8 @@ TEST_F(PunchSendTest, PunchRequestWaitsForAnAmplificationAllowance)
 // which otherwise insists a connection queueing work before initialization is
 // a server.
 //
-class PathKeepAliveTest : public PathTest {
+class PathFlushTest : public PathTest {
 protected:
-    static const uint32_t KeepAliveMs = 100;
-
     QUIC_PARTITION Partition{};
     QUIC_BINDING Binding{};
 
@@ -1306,12 +1302,17 @@ protected:
         Connection.State.Initialized = TRUE;
         Connection.State.Connected = TRUE;
         Connection.Crypto.TlsState.WriteKey = QUIC_PACKET_KEY_1_RTT;
-        Connection.Settings.PathKeepAliveIntervalMs = KeepAliveMs;
 
+        //
+        // Two paths on the one mock path id the base fixture carries, which is
+        // a connection that did not negotiate multipath: there every path of
+        // the connection answers for Paths[0]'s path id.
+        //
         InitializePaths(2);
         for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
             Connection.Paths.Paths[i].Binding = &Binding;
         }
+        CxPlatListInitializeHead(&Connection.Send.SendStreams);
     }
 
     void TearDown() override
@@ -1333,18 +1334,6 @@ protected:
     }
 
     //
-    // Both paths last sent a whole interval ago, so both are due one.
-    //
-    void MakeEveryPathDue()
-    {
-        const uint64_t TimeNow = CxPlatTimeUs64();
-        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
-            Connection.Paths.Paths[i].LastSendTimeUs =
-                TimeNow - MS_TO_US((uint64_t)KeepAliveMs) - 1;
-        }
-    }
-
-    //
     // Both halves of a queued flush: the connection's own record of it, and the
     // operation itself on the queue.
     //
@@ -1362,6 +1351,33 @@ protected:
             }
         }
         return FALSE;
+    }
+};
+
+//
+// #237: the per-path keep alive stops on every path of a connection once one
+// path leaves QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE raised behind it.
+//
+class PathKeepAliveTest : public PathFlushTest {
+protected:
+    static const uint32_t KeepAliveMs = 100;
+
+    void SetUp() override
+    {
+        PathFlushTest::SetUp();
+        Connection.Settings.PathKeepAliveIntervalMs = KeepAliveMs;
+    }
+
+    //
+    // Both paths last sent a whole interval ago, so both are due one.
+    //
+    void MakeEveryPathDue()
+    {
+        const uint64_t TimeNow = CxPlatTimeUs64();
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].LastSendTimeUs =
+                TimeNow - MS_TO_US((uint64_t)KeepAliveMs) - 1;
+        }
     }
 };
 
@@ -1434,4 +1450,187 @@ TEST_F(PathKeepAliveTest, APathWithNoBindingIsNotOwedOne)
     ASSERT_FALSE(FlushQueued());
     ASSERT_FALSE(Connection.Paths.Paths[0].SendKeepAlive);
     ASSERT_FALSE(Connection.Paths.Paths[1].SendKeepAlive);
+}
+
+//
+// #271: a server that stopped sending for good -- not even an ACK -- once the
+// peer opened a second path, and that the peer gave up on a disconnect timeout
+// later.
+//
+// The send allowance belongs to the path and the blocked reason belongs to the
+// path id, and without multipath every path of the connection answers for
+// Paths[0]'s path id. So a second path with allowance to spare clears the
+// reason that the active path is still blocked under, and nothing is left
+// afterwards to say that sending has to be restarted.
+//
+class PathAllowanceTest : public PathFlushTest {
+protected:
+    QUIC_PATH* Active()
+    {
+        return &Connection.Paths.Paths[0];
+    }
+
+    QUIC_PATH* Second()
+    {
+        return &Connection.Paths.Paths[1];
+    }
+
+    static uint32_t MinAllowance(const QUIC_PATH* Path)
+    {
+        return QuicPathGetMinSendAllowance(Path);
+    }
+
+    static BOOLEAN IsBlocked(const QUIC_PATH* Path)
+    {
+        return Path->Allowance < MinAllowance(Path);
+    }
+
+    BOOLEAN AmplificationMarked() const
+    {
+        return
+            !!(PathID.OutFlowBlockedReasons &
+                QUIC_FLOW_BLOCKED_AMPLIFICATION_PROT);
+    }
+
+    //
+    // Forget a flush that has already been queued, the way a worker picking the
+    // operation up does, so that what the next assertion sees is the next
+    // flush and not this one.
+    //
+    void ForgetQueuedFlush()
+    {
+        Connection.Send.FlushOperationPending = FALSE;
+        while (!CxPlatListIsEmpty(&Connection.OperQ.List)) {
+            CxPlatPoolFree(
+                CXPLAT_CONTAINING_RECORD(
+                    CxPlatListRemoveHead(&Connection.OperQ.List),
+                    QUIC_OPERATION,
+                    Link));
+        }
+        Connection.OperQ.PriorityTail = &Connection.OperQ.List.Flink;
+    }
+
+    //
+    // What the active path looks like after QuicConnRecvPostProcessing has
+    // asked the peer to prove it again -- which it does to the active path
+    // whenever a second path appears and multipath was not negotiated -- and
+    // after the path has then spent its allowance down sending the challenge.
+    //
+    void BlockTheActivePath()
+    {
+        Active()->IsPeerValidated = FALSE;
+        QuicPathSetAllowance(
+            &Connection, Active(), MinAllowance(Active()) - 1);
+        ASSERT_TRUE(IsBlocked(Active()));
+        ASSERT_TRUE(AmplificationMarked());
+    }
+
+    //
+    // A packet arriving on the second path, which is not validated either but
+    // has room left in its own allowance. The reason it clears is the shared
+    // path id's, so it is the one the active path put there.
+    //
+    void ClearTheReasonFromTheSecondPath()
+    {
+        Second()->IsPeerValidated = FALSE;
+        QuicPathSetAllowance(
+            &Connection, Second(), MinAllowance(Second()) * 4);
+        ASSERT_FALSE(AmplificationMarked());
+        ASSERT_TRUE(IsBlocked(Active()));
+    }
+};
+
+//
+// The fix, at the moment the connection in #271 died: the active path is
+// validated, which hands it UINT32_MAX of allowance, and the only record that
+// it had been blocked is its own allowance. QuicPathSetValid has already set
+// IsPeerValidated by the time it calls here, and the shared reason was cleared
+// by the second path three steps ago, so both of the things this used to
+// consult say there is nothing to do.
+//
+TEST_F(PathAllowanceTest, AFlushIsQueuedWhenAValidatedPathLeavesABlockBehind)
+{
+    Connection.Send.SendFlags = QUIC_CONN_SEND_FLAG_ACK;
+
+    BlockTheActivePath();
+    ClearTheReasonFromTheSecondPath();
+    ForgetQueuedFlush();
+
+    Active()->IsPeerValidated = TRUE;
+    QuicPathSetAllowance(&Connection, Active(), UINT32_MAX);
+
+    ASSERT_TRUE(FlushQueued());
+}
+
+//
+// The same, one step earlier: the active path is still unvalidated and gets
+// its allowance back from an arriving packet rather than from validation. The
+// reason has already been cleared by the second path, so the removal answers
+// FALSE and used to take the flush down with it.
+//
+TEST_F(PathAllowanceTest, AFlushIsQueuedWhenAnUnvalidatedPathIsGivenAllowanceBack)
+{
+    Connection.Send.SendFlags = QUIC_CONN_SEND_FLAG_ACK;
+
+    BlockTheActivePath();
+    ClearTheReasonFromTheSecondPath();
+    ForgetQueuedFlush();
+
+    QuicPathIncrementAllowance(
+        &Connection, Active(), MinAllowance(Active()) * 4);
+
+    ASSERT_FALSE(IsBlocked(Active()));
+    ASSERT_TRUE(FlushQueued());
+}
+
+//
+// Stream data waiting is reason enough. The flags alone used to be the test,
+// which left a connection whose only pending work was stream data waiting for
+// whatever queued the next flush -- and on a path that has just stopped being
+// amplification-blocked, nothing does.
+//
+TEST_F(PathAllowanceTest, AFlushIsQueuedForWaitingStreamDataAlone)
+{
+    CXPLAT_LIST_ENTRY SendLink;
+    CxPlatListInsertTail(&Connection.Send.SendStreams, &SendLink);
+
+    BlockTheActivePath();
+    ForgetQueuedFlush();
+
+    QuicPathSetAllowance(&Connection, Active(), UINT32_MAX);
+
+    ASSERT_EQ(0ULL, Connection.Send.SendFlags);
+    ASSERT_TRUE(FlushQueued());
+
+    CxPlatListEntryRemove(&SendLink);
+}
+
+//
+// Nothing is queued while the path is still blocked: a flush that could build
+// nothing is work for the worker and a trace line for whoever reads the log
+// afterwards.
+//
+TEST_F(PathAllowanceTest, NothingIsQueuedWhileThePathIsStillBlocked)
+{
+    Connection.Send.SendFlags = QUIC_CONN_SEND_FLAG_ACK;
+
+    BlockTheActivePath();
+
+    ASSERT_FALSE(FlushQueued());
+}
+
+//
+// And nothing is queued when there was nothing waiting behind the block. The
+// reason still goes, because it is the path id's and the path id is no longer
+// blocked on this path's account.
+//
+TEST_F(PathAllowanceTest, NothingIsQueuedWithNothingWaitingBehindTheBlock)
+{
+    BlockTheActivePath();
+    ForgetQueuedFlush();
+
+    QuicPathSetAllowance(&Connection, Active(), UINT32_MAX);
+
+    ASSERT_FALSE(AmplificationMarked());
+    ASSERT_FALSE(FlushQueued());
 }

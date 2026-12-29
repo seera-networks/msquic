@@ -709,36 +709,76 @@ QuicPathSetAllowance(
     _In_ uint32_t NewAllowance
     )
 {
+    //
+    // Whether this path was blocked, and whether it still is, read from the
+    // path's own allowance and not from the blocked reason on its path ID.
+    //
+    // The allowance belongs to the path; the reason belongs to the path ID.
+    // Without multipath every path of the connection shares Paths[0]'s path ID,
+    // so a second path with allowance to spare clears the reason while the
+    // active path is still out of allowance -- and from then on nothing is left
+    // to say that sending has to be restarted when the active path gets its
+    // allowance back. That is #271: a server that went on receiving and
+    // decrypting for the rest of the connection's life and never sent another
+    // packet, not even an ACK, until the peer's disconnect timeout ended it.
+    //
+    const uint32_t MinAllowance = QuicPathGetMinSendAllowance(Path);
+    const BOOLEAN WasBlocked = Path->Allowance < MinAllowance;
+    const BOOLEAN IsBlocked = NewAllowance < MinAllowance;
+
     Path->Allowance = NewAllowance;
-    BOOLEAN IsBlocked = Path->Allowance < QuicPathGetMinSendAllowance(Path);
 
-    if (!Path->IsPeerValidated) {
-        if (!IsBlocked) {
-            if (QuicPathIDRemoveOutFlowBlockedReason(
-                    Path->PathID, QUIC_FLOW_BLOCKED_AMPLIFICATION_PROT)) {
+    if (Path->PathID == NULL) {
+        //
+        // A path still waiting for a path ID has neither a reason to mark nor a
+        // loss detection to re-arm, and QuicSendFlush passes over it in any
+        // case. It is given UINT32_MAX of allowance when it is created, so
+        // neither of the two above is true of it either.
+        //
+        return;
+    }
 
-                if (Connection->Send.SendFlags != 0) {
-                    //
-                    // We were blocked by amplification protection (no allowance
-                    // left) and we have stuff to send, so flush the send now.
-                    //
-                    QuicSendQueueFlush(&Connection->Send, REASON_AMP_PROTECTION);
-                }
-
-                //
-                // Now that we are no longer blocked by amplification protection
-                // we need to re-enable the loss detection timers. This call may
-                // even cause the loss timer to fire immediately because packets
-                // were already lost, but we didn't know it.
-                //
-                QuicLossDetectionUpdateTimer(&Path->PathID->LossDetection, TRUE);
-            }
-
-        } else {
+    if (IsBlocked) {
+        if (!Path->IsPeerValidated) {
             QuicPathIDAddOutFlowBlockedReason(
                 Path->PathID, QUIC_FLOW_BLOCKED_AMPLIFICATION_PROT);
         }
+        return;
     }
+
+    //
+    // Cleared whichever path set it, this one included once it is validated:
+    // the reason answers for a path ID that several paths may share, so the
+    // path that leaves the block behind is not always the path that entered it.
+    // The marker is a statistic -- nothing reads it to decide whether a packet
+    // may be built -- so sharing it is only ever inaccurate, never fatal.
+    //
+    const BOOLEAN ReasonRemoved =
+        QuicPathIDRemoveOutFlowBlockedReason(
+            Path->PathID, QUIC_FLOW_BLOCKED_AMPLIFICATION_PROT);
+
+    if (!WasBlocked && !ReasonRemoved) {
+        return;
+    }
+
+    //
+    // Something may have been waiting behind the block. Stream data counts as
+    // well as the connection's own flags: a connection with only stream data
+    // pending used to be left to whatever queued the next flush, which on a
+    // path that has just stopped being amplification-blocked is nothing.
+    //
+    if (Connection->Send.SendFlags != 0 ||
+        !CxPlatListIsEmpty(&Connection->Send.SendStreams)) {
+        QuicSendQueueFlush(&Connection->Send, REASON_AMP_PROTECTION);
+    }
+
+    //
+    // Now that we are no longer blocked by amplification protection we need to
+    // re-enable the loss detection timers. This call may even cause the loss
+    // timer to fire immediately because packets were already lost, but we
+    // didn't know it.
+    //
+    QuicLossDetectionUpdateTimer(&Path->PathID->LossDetection, TRUE);
 }
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
