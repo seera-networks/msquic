@@ -1235,6 +1235,59 @@ QuicTestAddBoundAddressOnAccept(
     TEST_FALSE(ServerContext.ShutdownEvent.WaitTimeout(500));
 }
 
+//
+// Client settings for a test that manages its own paths.
+//
+// AddAddressMode MANUAL, which is what MANUAL is for: the application
+// decides, and nothing happens to a path unless it asks. Every test that adds
+// paths and then counts them, or reads back the path IDs it was handed, needs
+// that. Under AUTO -- the default since #176, which made AddAddressMode drive
+// the host's own addresses as well as the peer's -- the connection builds the
+// candidate pair table and opens a path of its own for every usable local
+// address.
+//
+// Three things follow from that, and CI has now seen all three:
+//
+//  - The count or the path ID list the test is about to assert on has paths in
+//    it that the test did not ask for.
+//  - QuicConnAddPath answers QUIC_STATUS_PATHID_LIMIT_REACHED once
+//    QuicPathIDSetGetUnusedPathID runs dry (QUIC_STATUS_OUT_OF_MEMORY before
+//    #205 gave the two limits their own statuses), or
+//    QUIC_STATUS_PATH_LIMIT_REACHED once the path array is full -- whichever
+//    of the two the reconciler reaches first. Under multipath the second one
+//    is final: QuicConnYieldPathSlot, which is what lets an application take a
+//    reconciler path's slot, refuses outright, because removal there means
+//    PATH_ABANDON and the slot is not free until that completes. That is #269
+//    and #236, and the retry these tests do around ADD_PATH cannot help --
+//    re-rolling the ephemeral port does not free a slot.
+//  - A reconciler path whose route resolution never completes stops the
+//    per-path keep alive on every path of the connection -- #237, fixed in
+//    QuicConnPathKeepAliveTimerUpdate. MANUAL is what keeps these tests from
+//    standing in front of that one rather than testing what they are named
+//    for.
+//
+// Invisible on a loopback connection, which has no pairs to open a path from,
+// so the table stays empty and AUTO does nothing. The XDP runs put the
+// connection on a real interface, where it does.
+//
+// The server keeps the default, because the reconciler is client-only. Tests
+// that deliberately exercise it keep the default on both sides and do not use
+// this.
+//
+static
+MsQuicSettings
+MultipathOwnPathsClientSettings(
+    _In_ uint32_t InitialRttMs = 0
+    )
+{
+    MsQuicSettings Settings;
+    Settings.SetMultipathEnabled(TRUE).SetAddAddressMode(QUIC_ADD_ADDRESS_MANUAL);
+    if (InitialRttMs != 0) {
+        Settings.SetInitialRttMs(InitialRttMs);
+    }
+    return Settings;
+}
+
 void
 QuicTestMultipath(
     _In_ const FamilyArgs& Params
@@ -1256,7 +1309,7 @@ QuicTestMultipath(
     MsQuicCredentialConfig ClientCredConfig;
     MsQuicConfiguration ClientConfiguration(Registration,
         "MsQuicTest",
-        MsQuicSettings{}.SetMultipathEnabled(TRUE),
+        MultipathOwnPathsClientSettings(),
         ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
@@ -1438,7 +1491,7 @@ QuicTestPathKeepAlive(
     MsQuicCredentialConfig ClientCredConfig;
     MsQuicConfiguration ClientConfiguration(Registration,
         "MsQuicTest",
-        MsQuicSettings{}.SetMultipathEnabled(TRUE).SetMinimumMtu(FixedMtu).SetMaximumMtu(FixedMtu).SetPathKeepAlive(PathKeepAliveMs),
+        MultipathOwnPathsClientSettings().SetMinimumMtu(FixedMtu).SetMaximumMtu(FixedMtu).SetPathKeepAlive(PathKeepAliveMs),
         ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
@@ -1508,44 +1561,6 @@ QuicTestPathKeepAlive(
     TEST_TRUE(FirstPathCounter.Count >= Expected);
     TEST_TRUE(SecondPathCounter.Count >= Expected);
 }
-
-//
-// Client settings for a test that manages its own paths.
-//
-// AddAddressMode MANUAL, which is what MANUAL is for: the application
-// decides, and nothing happens to a path unless it asks. Every test that adds
-// paths and then counts them, or reads back the path IDs it was handed, needs
-// that. Under AUTO -- the default since #176, which made AddAddressMode drive
-// the host's own addresses as well as the peer's -- the connection builds the
-// candidate pair table and opens a path of its own for every usable local
-// address. That both inflates the count and spends the path IDs the test was
-// about to ask for, and QuicConnAddPath answers
-// QUIC_STATUS_PATHID_LIMIT_REACHED once QuicPathIDSetGetUnusedPathID runs dry
-// (QUIC_STATUS_OUT_OF_MEMORY before #205 gave the two limits their own
-// statuses).
-//
-// Invisible on a loopback connection, which has no pairs to open a path from,
-// so the table stays empty and AUTO does nothing. The XDP runs put the
-// connection on a real interface, where it does.
-//
-// The server keeps the default, because the reconciler is client-only. Tests
-// that deliberately exercise it keep the default on both sides and do not use
-// this.
-//
-static
-MsQuicSettings
-MultipathOwnPathsClientSettings(
-    _In_ uint32_t InitialRttMs = 0
-    )
-{
-    MsQuicSettings Settings;
-    Settings.SetMultipathEnabled(TRUE).SetAddAddressMode(QUIC_ADD_ADDRESS_MANUAL);
-    if (InitialRttMs != 0) {
-        Settings.SetInitialRttMs(InitialRttMs);
-    }
-    return Settings;
-}
-
 
 void
 QuicTestPathStatistics(
@@ -1813,7 +1828,9 @@ QuicTestMultipathPathDeath(
     TEST_TRUE(ServerConfiguration.IsValid());
 
     MsQuicCredentialConfig ClientCredConfig;
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest",
+        MultipathOwnPathsClientSettings().SetDisconnectTimeoutMs(DisconnectTimeoutMs), ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
     MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, PathTestContext::ConnCallback, &Context);
@@ -1987,7 +2004,8 @@ QuicTestMultipathBackupStatusBeforeValidation(
     TEST_TRUE(ServerConfiguration.IsValid());
 
     MsQuicCredentialConfig ClientCredConfig;
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest", MultipathOwnPathsClientSettings(), ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
     MsQuicAutoAcceptListener Listener(
@@ -2145,7 +2163,9 @@ QuicTestMultipathBackupPathSurvivesActivePathDeath(
     TEST_TRUE(ServerConfiguration.IsValid());
 
     MsQuicSettings ClientSettings;
-    ClientSettings.SetMultipathEnabled(TRUE).SetDisconnectTimeoutMs(ClientDisconnectTimeoutMs);
+    ClientSettings.SetMultipathEnabled(TRUE)
+        .SetDisconnectTimeoutMs(ClientDisconnectTimeoutMs)
+        .SetAddAddressMode(QUIC_ADD_ADDRESS_MANUAL);
     MsQuicCredentialConfig ClientCredConfig;
     MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", ClientSettings, ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
@@ -2963,7 +2983,10 @@ QuicTestMultipathPathsAreMeasured(
     MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
     TEST_TRUE(ServerConfiguration.IsValid());
     MsQuicCredentialConfig ClientCredConfig;
-    MsQuicConfiguration ClientConfiguration(Registration, "MsQuicTest", Settings, ClientCredConfig);
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest",
+        MultipathOwnPathsClientSettings().SetMinimumMtu(QUIC_DPLPMTUD_MIN_MTU).SetMaximumMtu(1400),
+        ClientCredConfig);
     TEST_TRUE(ClientConfiguration.IsValid());
 
     MsQuicAutoAcceptListener Listener(Registration, ServerConfiguration, PathTestContext::ConnCallback, &Context);
