@@ -1251,3 +1251,187 @@ TEST_F(PunchSendTest, PunchRequestWaitsForAnAmplificationAllowance)
 
     ASSERT_EQ(0, Exemptions());
 }
+
+//
+// #237: the per-path keep alive stops on every path of a connection once one
+// path leaves QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE raised behind it.
+//
+// This fixture reaches QuicSendQueueFlush for real, which the other fixtures
+// in this file deliberately do not, because the flush is the whole of what the
+// fix is. Three things make that safe without a worker:
+//
+//   - Partition.OperPool is initialized, so QuicConnAllocOperation has
+//     somewhere to allocate the FLUSH_SEND operation from, and the partition's
+//     counter array is there for QuicOperationEnqueue to count it on.
+//
+//   - OperQ.ActivelyProcessing is TRUE, which is the truth of it: a timer
+//     expiry is itself an operation being processed. QuicOperationEnqueue then
+//     answers FALSE -- the connection is already on a worker as far as it is
+//     concerned -- so QuicConnQueueOper never reaches
+//     QuicWorkerQueueConnection, and Connection->Worker stays unused.
+//
+//   - A 1-RTT write key, which is all QuicSendCanSendFlagsNow asks for before
+//     it lets a flush be queued at all. The key itself is never dereferenced
+//     here; nothing builds a packet.
+//
+// State.Initialized is set for the assert at the top of QuicConnQueueOper,
+// which otherwise insists a connection queueing work before initialization is
+// a server.
+//
+class PathKeepAliveTest : public PathTest {
+protected:
+    static const uint32_t KeepAliveMs = 100;
+
+    QUIC_PARTITION Partition{};
+    QUIC_BINDING Binding{};
+
+    void SetUp() override
+    {
+        PathTest::SetUp();
+        Connection.Partition = &Partition;
+        CxPlatPoolInitialize(
+            FALSE, sizeof(QUIC_OPERATION), QUIC_POOL_OPER, &Partition.OperPool);
+        //
+        // The queue is stood up and taken down by hand. operation.c is C and
+        // operation.h is not wrapped in extern "C", so the test cannot declare
+        // QuicOperationQueueInitialize with the linkage it was compiled with --
+        // the header has already declared it with the other one. Everything the
+        // queue is made of is inline, which is the same remedy AckTrackerTest
+        // uses for the path id set.
+        //
+        Connection.OperQ.ActivelyProcessing = TRUE;
+        CxPlatDispatchLockInitialize(&Connection.OperQ.Lock);
+        CxPlatListInitializeHead(&Connection.OperQ.List);
+        Connection.OperQ.PriorityTail = &Connection.OperQ.List.Flink;
+        Connection.State.Initialized = TRUE;
+        Connection.State.Connected = TRUE;
+        Connection.Crypto.TlsState.WriteKey = QUIC_PACKET_KEY_1_RTT;
+        Connection.Settings.PathKeepAliveIntervalMs = KeepAliveMs;
+
+        InitializePaths(2);
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].Binding = &Binding;
+        }
+    }
+
+    void TearDown() override
+    {
+        while (!CxPlatListIsEmpty(&Connection.OperQ.List)) {
+            QUIC_OPERATION* Oper =
+                CXPLAT_CONTAINING_RECORD(
+                    CxPlatListRemoveHead(&Connection.OperQ.List),
+                    QUIC_OPERATION,
+                    Link);
+            //
+            // All QuicOperationFree does for a FLUSH_SEND.
+            //
+            CxPlatPoolFree(Oper);
+        }
+        CxPlatDispatchLockUninitialize(&Connection.OperQ.Lock);
+        CxPlatPoolUninitialize(&Partition.OperPool);
+        PathTest::TearDown();
+    }
+
+    //
+    // Both paths last sent a whole interval ago, so both are due one.
+    //
+    void MakeEveryPathDue()
+    {
+        const uint64_t TimeNow = CxPlatTimeUs64();
+        for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+            Connection.Paths.Paths[i].LastSendTimeUs =
+                TimeNow - MS_TO_US((uint64_t)KeepAliveMs) - 1;
+        }
+    }
+
+    //
+    // Both halves of a queued flush: the connection's own record of it, and the
+    // operation itself on the queue.
+    //
+    BOOLEAN FlushQueued() const
+    {
+        if (!Connection.Send.FlushOperationPending) {
+            return FALSE;
+        }
+        for (CXPLAT_LIST_ENTRY* Link = Connection.OperQ.List.Flink;
+                Link != &Connection.OperQ.List;
+                Link = Link->Flink) {
+            if (CXPLAT_CONTAINING_RECORD(Link, QUIC_OPERATION, Link)->Type ==
+                    QUIC_OPER_TYPE_FLUSH_SEND) {
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+};
+
+//
+// The fix. QuicSendPathKeepAlives has re-raised the flag for a path it could
+// not send on, so the flag is already set when the timer comes round again --
+// and QuicSendSetSendFlag, which only queues a flush on the edge, does nothing
+// with it. Without the flush here the keep alives both paths are owed are
+// never built: this is the state the connection in #237 sat in for the rest of
+// its life, ticking every 100 ms and sending nothing.
+//
+TEST_F(PathKeepAliveTest, AFlushIsQueuedEvenWhenTheFlagIsAlreadyRaised)
+{
+    MakeEveryPathDue();
+    Connection.Send.SendFlags |= QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE;
+
+    QuicConnPathKeepAliveTimerUpdate(&Connection);
+
+    ASSERT_TRUE(FlushQueued());
+    ASSERT_TRUE(Connection.Paths.Paths[0].SendKeepAlive);
+    ASSERT_TRUE(Connection.Paths.Paths[1].SendKeepAlive);
+}
+
+//
+// The ordinary case, which worked before and has to keep working: the flag was
+// clear, so QuicSendSetSendFlag raises it and queues the flush itself.
+//
+TEST_F(PathKeepAliveTest, AFlushIsQueuedWhenTheFlagWasClear)
+{
+    MakeEveryPathDue();
+
+    QuicConnPathKeepAliveTimerUpdate(&Connection);
+
+    ASSERT_TRUE(FlushQueued());
+    ASSERT_TRUE(!!(Connection.Send.SendFlags & QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE));
+}
+
+//
+// Nothing is owed, so nothing is asked for. A flush queued on every tick
+// regardless would be a packet's worth of work per interval on a connection
+// that is sending normally.
+//
+TEST_F(PathKeepAliveTest, NothingIsQueuedWhileEveryPathIsStillFresh)
+{
+    const uint64_t TimeNow = CxPlatTimeUs64();
+    for (uint8_t i = 0; i < Connection.Paths.Count; ++i) {
+        Connection.Paths.Paths[i].LastSendTimeUs = TimeNow;
+    }
+
+    QuicConnPathKeepAliveTimerUpdate(&Connection);
+
+    ASSERT_FALSE(FlushQueued());
+    ASSERT_FALSE(Connection.Paths.Paths[0].SendKeepAlive);
+    ASSERT_FALSE(Connection.Paths.Paths[1].SendKeepAlive);
+}
+
+//
+// A path with no binding is passed over -- the slot of a path id that has been
+// freed, which is what #80 was about -- and with no other path due there is
+// nothing to flush for.
+//
+TEST_F(PathKeepAliveTest, APathWithNoBindingIsNotOwedOne)
+{
+    MakeEveryPathDue();
+    Connection.Paths.Paths[0].Binding = nullptr;
+    Connection.Paths.Paths[1].Binding = nullptr;
+
+    QuicConnPathKeepAliveTimerUpdate(&Connection);
+
+    ASSERT_FALSE(FlushQueued());
+    ASSERT_FALSE(Connection.Paths.Paths[0].SendKeepAlive);
+    ASSERT_FALSE(Connection.Paths.Paths[1].SendKeepAlive);
+}

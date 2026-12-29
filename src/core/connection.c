@@ -9724,6 +9724,28 @@ QuicConnPathKeepAliveTimerUpdate(
 
     if (AnyPath) {
         QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PATH_KEEP_ALIVE);
+        //
+        // And the flush, which QuicSendSetSendFlag queues only when it is the
+        // call that raised the flag.
+        //
+        // QuicSendPathKeepAlives re-raises the flag directly, with no flush
+        // behind it, for a path that could not take its keep alive yet -- its
+        // route is not resolved, or the datagram filled up. A path whose route
+        // resolution never completes leaves it raised for good, and from then
+        // on every tick here finds the flag already set and does nothing at
+        // all: not for that path, and not for the paths that could have been
+        // kept alive. On a connection whose only traffic is keep alives there
+        // is nothing else to carry them, so the peer abandons every path a
+        // disconnect timeout later. That is #237, where one path the
+        // reconciler opened and whose neighbour lookup never finished silenced
+        // the whole connection.
+        //
+        // Unconditional because the reason the flag is still set is not
+        // something this side can read back, and it costs nothing: one flush
+        // per interval at most, and QuicSendQueueFlush is a no-op while one is
+        // already pending.
+        //
+        QuicSendQueueFlush(&Connection->Send, REASON_CONNECTION_FLAGS);
     }
 
     QuicConnTimerSet(
