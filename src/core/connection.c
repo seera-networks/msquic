@@ -2271,7 +2271,7 @@ QuicConnAutoMigrate(
     if (Connection->Paths.Paths[0].IsPeerValidated) { // Not already validating.
         Connection->Paths.Paths[0].IsPeerValidated = FALSE;
         Connection->Paths.Paths[0].SendChallenge = TRUE;
-        Connection->Paths.Paths[0].PathValidationStartTime = CxPlatTimeUs64();
+        QuicConnPathValidationClockStart(Connection, &Connection->Paths.Paths[0]);
         Connection->Paths.Paths[0].ChallengeCount = 1;
         CxPlatRandom(
             sizeof(Connection->Paths.Paths[0].Challenge),
@@ -8872,7 +8872,7 @@ QuicConnRecvPostProcessing(
             CXPLAT_DBG_ASSERT(CurrentPath->DestCid != NULL);
             QuicPathValidate(CurrentPath);
             CurrentPath->SendChallenge = TRUE;
-            CurrentPath->PathValidationStartTime = CxPlatTimeUs64();
+            QuicConnPathValidationClockStart(Connection, CurrentPath);
             CurrentPath->ChallengeCount = 1;
 
             //
@@ -8893,7 +8893,7 @@ QuicConnRecvPostProcessing(
                 if (ActivePath->IsPeerValidated) { // Not already doing peer validation.
                     ActivePath->IsPeerValidated = FALSE;
                     ActivePath->SendChallenge = TRUE;
-                    ActivePath->PathValidationStartTime = CxPlatTimeUs64();
+                    QuicConnPathValidationClockStart(Connection, ActivePath);
                     ActivePath->ChallengeCount = 1;
                     CxPlatRandom(sizeof(ActivePath->Challenge), ActivePath->Challenge);
                 }
@@ -9761,11 +9761,15 @@ QuicConnPathKeepAliveTimerUpdate(
 //   - a multiple of the connection's configured initial RTT
 //       (a floor for paths with no RTT samples yet).
 //
+// Read once per validation, by QuicConnPathValidationClockStart: both terms
+// move while a validation is in progress, and #273 is what that cost when the
+// schedule was built from one reading and judged against another.
+//
 _IRQL_requires_max_(PASSIVE_LEVEL)
 static
 uint64_t
 QuicConnPathValidationTimeoutUs(
-    _In_ QUIC_CONNECTION* Connection,
+    _In_ const QUIC_CONNECTION* Connection,
     _In_ const QUIC_PATH* Path
     )
 {
@@ -9774,7 +9778,43 @@ QuicConnPathValidationTimeoutUs(
             QuicLossDetectionComputeProbeTimeout(
                 &Path->PathID->LossDetection, Path, QUIC_PATH_VALIDATION_PTO_COUNT),
             QUIC_PATH_VALIDATION_MIN_INITIAL_RTT_MULTIPLE *
-                MS_TO_US(Connection->Settings.InitialRttMs));
+                MS_TO_US((uint64_t)Connection->Settings.InitialRttMs));
+}
+
+//
+// Starts a path's validation clock and fixes the budget that clock is read
+// against. Every site that begins a validation goes through here, so there is
+// no way to start one without a budget.
+//
+// The budget is latched because the PTO it comes from does not hold still. A
+// path's first RTT sample is usually the acknowledgement of the very packet
+// that carried its first PATH_CHALLENGE, and on anything faster than the
+// configured initial RTT that sample collapses the PTO -- so a budget read
+// again later is a different, smaller number than the one the retries were
+// spaced out of.
+//
+// That is #273. A kernel BVT run armed the first retry 191 ms into a 573 ms
+// budget, the acknowledgement of the challenge brought the path's RTT down to
+// 0.289 ms, the budget read 300 ms by the time the timer fired, and the 319 ms
+// that had elapsed -- the timer was late, as timers are -- was past a deadline
+// that had moved. The path was abandoned without one challenge re-sent, which
+// is precisely what the retry schedule exists to prevent.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnPathValidationClockStart(
+    _In_ QUIC_CONNECTION* Connection,
+    _Inout_ QUIC_PATH* Path
+    )
+{
+    //
+    // Every caller has a path ID by here -- each either takes a destination CID
+    // off one a line earlier, or is restarting a clock another of them started.
+    // The budget is read from the path ID's loss detection, so it has to.
+    //
+    CXPLAT_DBG_ASSERT(Path->PathID != NULL);
+    Path->PathValidationStartTime = CxPlatTimeUs64();
+    Path->PathValidationTimeoutUs = QuicConnPathValidationTimeoutUs(Connection, Path);
 }
 
 //
@@ -9814,11 +9854,11 @@ _IRQL_requires_max_(PASSIVE_LEVEL)
 static
 uint64_t
 QuicConnPathValidationNextEventTime(
-    _In_ QUIC_CONNECTION* Connection,
     _In_ const QUIC_PATH* Path
     )
 {
-    const uint64_t Timeout = QuicConnPathValidationTimeoutUs(Connection, Path);
+    CXPLAT_DBG_ASSERT(Path->PathValidationTimeoutUs != 0);
+    const uint64_t Timeout = Path->PathValidationTimeoutUs;
     const uint64_t Deadline = Path->PathValidationStartTime + Timeout;
 
     if (Path->ChallengeCount >= QUIC_PATH_VALIDATION_PTO_COUNT) {
@@ -9854,7 +9894,7 @@ QuicConnPathValidationTimerUpdate(
             Path->PunchRequestUnacked) {
             continue;
         }
-        const uint64_t Deadline = QuicConnPathValidationNextEventTime(Connection, Path);
+        const uint64_t Deadline = QuicConnPathValidationNextEventTime(Path);
         EarliestDeadline = CXPLAT_MIN(Deadline, EarliestDeadline);
     }
 
@@ -9943,7 +9983,7 @@ QuicConnOnPunchRequestAcked(
         return;
     }
 
-    Path->PathValidationStartTime = CxPlatTimeUs64();
+    QuicConnPathValidationClockStart(Connection, Path);
     Path->SendChallenge = TRUE;
     QuicSendSetSendFlag(&Connection->Send, QUIC_CONN_SEND_FLAG_PATH_CHALLENGE);
 
@@ -9987,7 +10027,13 @@ QuicConnProcessPathValidationTimerOperation(
             Path->PunchRequestUnacked) {
             continue;
         }
-        const uint64_t Timeout = QuicConnPathValidationTimeoutUs(Connection, Path);
+        //
+        // The budget the clock was started with, not one worked out again now:
+        // the handler and the arming read the same number, so a boundary the
+        // timer was armed for is a boundary the handler still considers due.
+        //
+        CXPLAT_DBG_ASSERT(Path->PathValidationTimeoutUs != 0);
+        const uint64_t Timeout = Path->PathValidationTimeoutUs;
         const uint64_t Elapsed = CxPlatTimeDiff64(Path->PathValidationStartTime, TimeNow);
         if (Elapsed <= Timeout) {
             //
@@ -10582,7 +10628,7 @@ QuicConnOpenNewPath(
         CXPLAT_DBG_ASSERT(Path->DestCid != NULL);
         QuicPathValidate(Path);
         Path->SendChallenge = TRUE;
-        Path->PathValidationStartTime = CxPlatTimeUs64();
+        QuicConnPathValidationClockStart(Connection, Path);
         Path->ChallengeCount = 1;
 
         CxPlatRandom(sizeof(Path->Challenge), Path->Challenge);

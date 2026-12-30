@@ -984,7 +984,7 @@ QuicPathIDAssignCids(
         QuicPathValidate(Path);
 
         Path->SendChallenge = TRUE;
-        Path->PathValidationStartTime = CxPlatTimeUs64();
+        QuicConnPathValidationClockStart(PathID->Connection, Path);
         Path->ChallengeCount = 1;
 
         CxPlatRandom(sizeof(Path->Challenge), Path->Challenge);

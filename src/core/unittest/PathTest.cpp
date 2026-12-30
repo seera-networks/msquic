@@ -899,6 +899,12 @@ protected:
         QUIC_PATH* Path = &Connection.Paths.Paths[1];
         Path->StatelessPunchAttempt = TRUE;
         Path->PunchRequestUnacked = TRUE;
+        //
+        // Through the clock start, so the path carries the latched budget every
+        // path with a validation in progress has, and then backdated to where
+        // the caller wants it.
+        //
+        QuicConnPathValidationClockStart(&Connection, Path);
         Path->PathValidationStartTime = PathValidationStartTime;
         Path->ChallengeCount = 1;
         return Path;
@@ -1633,4 +1639,162 @@ TEST_F(PathAllowanceTest, NothingIsQueuedWithNothingWaitingBehindTheBlock)
 
     ASSERT_FALSE(AmplificationMarked());
     ASSERT_FALSE(FlushQueued());
+}
+
+//
+// #273: a path validation judged against a budget it never had. The budget
+// comes from the path's PTO, and a path's first RTT sample is usually the
+// acknowledgement of the very packet that carried its first PATH_CHALLENGE --
+// so a budget read again after that sample is a different number from the one
+// the retries were spaced out of. In the kernel BVT run that found this, a
+// retry armed 191 ms into a 573 ms budget met a 300 ms budget when the timer
+// fired at 319 ms, and the path was abandoned without one challenge re-sent.
+//
+// Built on PunchPathTest for its partition -- giving up on a path counts a
+// perf counter -- and for the two-path setup, which is the shape every one of
+// these needs: a path to validate and another for the connection to live on,
+// since the handler only abandons a path while a usable one remains.
+//
+class PathValidationBudgetTest : public PunchPathTest {
+protected:
+    //
+    // An ordinary path validating, as QuicConnAddPath leaves one: nothing held
+    // and no punch request, with the clock started on measurements the caller
+    // chooses. Handed in because what the budget does depends on what the path
+    // claimed to know when its clock started, and the fixture's own paths all
+    // start at the configured initial RTT.
+    //
+    QUIC_PATH* PrepareValidatingPath(uint64_t SmoothedRtt)
+    {
+        QUIC_PATH* Path = PreparePunchPath(0);
+        Path->StatelessPunchAttempt = FALSE;
+        Path->PunchRequestUnacked = FALSE;
+        Path->SmoothedRtt = SmoothedRtt;
+        Path->RttVariance = SmoothedRtt / 2;
+        QuicConnPathValidationClockStart(&Connection, Path);
+        return Path;
+    }
+
+    //
+    // What the acknowledgement of the first PATH_CHALLENGE does to a path on
+    // anything as fast as loopback, which is where #273's 0.289 ms came from.
+    //
+    static void TakeTheFirstRttSample(QUIC_PATH* Path)
+    {
+        Path->SmoothedRtt = 289;
+        Path->RttVariance = 144;
+    }
+
+    //
+    // Put the clock back, so the handler reads the given time as elapsed.
+    //
+    static void BackdateClock(QUIC_PATH* Path, uint64_t ElapsedUs)
+    {
+        Path->PathValidationStartTime = CxPlatTimeUs64() - ElapsedUs;
+    }
+};
+
+//
+// A path whose own measurements say less than the floor is latched at the
+// floor, and stays there. The floor is 6 x the configured initial RTT, so this
+// is the budget most re-validations of an established path get.
+//
+TEST_F(PathValidationBudgetTest, TheFloorIsLatchedLikeAnyOtherBudget)
+{
+    //
+    // Loopback measurements: 3 x (0.289 + 4 x 0.144) ms asks for nothing like
+    // the 6 x 333 ms the floor gives it.
+    //
+    QUIC_PATH* Path = PrepareValidatingPath(289);
+    ASSERT_EQ(MS_TO_US(1998ull), Path->PathValidationTimeoutUs);
+
+    //
+    // And a measurement arriving afterwards does not move it, in either
+    // direction: this one would raise the budget rather than lower it, and the
+    // schedule is no more allowed to grow under the timer than to shrink.
+    //
+    Path->SmoothedRtt = MS_TO_US(2000ull);
+    Path->RttVariance = Path->SmoothedRtt / 2;
+    QuicConnPathValidationTimerUpdate(&Connection);
+    ASSERT_EQ(MS_TO_US(1998ull), Path->PathValidationTimeoutUs);
+    ASSERT_EQ(
+        Path->PathValidationStartTime + MS_TO_US(666ull), ValidationTimer());
+}
+
+//
+// #273 itself, with its own numbers: the sample arrives, the timer is late,
+// and the path is owed a challenge rather than a grave.
+//
+TEST_F(PathValidationBudgetTest, AValidationIsNotCutShortByItsFirstRttSample)
+{
+    //
+    // 50 ms initial RTT and 41 ms of peer max_ack_delay make a PTO of 191 ms,
+    // so a 573 ms budget with boundaries at 191 and 382 ms.
+    //
+    Connection.Settings.InitialRttMs = 50;
+    Connection.PeerTransportParams.MaxAckDelay = 41;
+    QUIC_PATH* Path = PrepareValidatingPath(MS_TO_US(50ull));
+    ASSERT_EQ(MS_TO_US(573ull), Path->PathValidationTimeoutUs);
+
+    TakeTheFirstRttSample(Path);
+    //
+    // Where the timer actually fired: 128 ms after the 191 ms boundary it was
+    // armed for, which a loaded machine running a debug build will do.
+    //
+    BackdateClock(Path, MS_TO_US(319ull));
+
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(2, Path->ChallengeCount);
+    ASSERT_TRUE(Path->SendChallenge);
+}
+
+//
+// The boundary the timer is armed for stays where it was put. A path that gets
+// faster mid-validation would otherwise have the interval recomputed under it,
+// and the timer would be armed for a boundary the handler has a different
+// opinion about.
+//
+TEST_F(PathValidationBudgetTest, TheArmedBoundaryDoesNotMoveWhenThePathGetsFaster)
+{
+    //
+    // Measurements above the floor at clock start, which is the case the floor
+    // cannot cover: 2 s smoothed makes a 6 s PTO, an 18 s budget and 6 s
+    // boundaries. A relay or a satellite hop looks like this.
+    //
+    QUIC_PATH* Path = PrepareValidatingPath(MS_TO_US(2000ull));
+    ASSERT_EQ(MS_TO_US(18000ull), Path->PathValidationTimeoutUs);
+
+    QuicConnPathValidationTimerUpdate(&Connection);
+    const uint64_t Armed = ValidationTimer();
+    ASSERT_EQ(Path->PathValidationStartTime + MS_TO_US(6000ull), Armed);
+
+    TakeTheFirstRttSample(Path);
+    QuicConnPathValidationTimerUpdate(&Connection);
+
+    ASSERT_EQ(Armed, ValidationTimer());
+}
+
+//
+// And the deadline with it: the handler reads the budget the clock started
+// with, so a boundary the timer was armed for is a boundary the handler still
+// considers due.
+//
+TEST_F(PathValidationBudgetTest, TheDeadlineDoesNotMoveWhenThePathGetsFaster)
+{
+    QUIC_PATH* Path = PrepareValidatingPath(MS_TO_US(2000ull));
+    TakeTheFirstRttSample(Path);
+
+    //
+    // The first boundary of the budget the clock started with, and well past
+    // the 2997 ms one recomputed from the sample would allow.
+    //
+    BackdateClock(Path, MS_TO_US(6000ull));
+
+    QuicConnProcessPathValidationTimerOperation(&Connection);
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+    ASSERT_EQ(2, Path->ChallengeCount);
+    ASSERT_TRUE(Path->SendChallenge);
 }
