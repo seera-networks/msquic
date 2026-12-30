@@ -295,6 +295,18 @@ typedef struct QUIC_PATH {
     uint64_t PathValidationStartTime;
 
     //
+    // How long that validation is given, fixed when the clock above starts and
+    // read rather than recomputed for the whole of it: the deadline is the
+    // whole of this and the retry boundaries are its thirds, so the timer and
+    // the handler have to be working from the same number.
+    //
+    // Only meaningful while PathValidationStartTime is non-zero; the two are
+    // set together by QuicConnPathValidationClockStart, which is the only way
+    // a validation starts.
+    //
+    uint64_t PathValidationTimeoutUs;
+
+    //
     // How many PATH_CHALLENGE sends the validation currently in progress has
     // queued, including the first. Paces the retries: the validation timeout is
     // divided into QUIC_PATH_VALIDATION_PTO_COUNT intervals and one challenge

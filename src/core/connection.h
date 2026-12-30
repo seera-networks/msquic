@@ -2235,6 +2235,18 @@ QuicConnPunchableClientAddress(
     );
 
 //
+// Starts a path's validation clock and fixes the budget that clock is read
+// against, which neither the retry boundaries nor the deadline recompute
+// afterwards. Every site that begins a validation goes through here.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicConnPathValidationClockStart(
+    _In_ QUIC_CONNECTION* Connection,
+    _Inout_ QUIC_PATH* Path
+    );
+
+//
 // Re-arms (or cancels) the path validation timer based on the earliest
 // in-progress path validation deadline across all paths.
 //
