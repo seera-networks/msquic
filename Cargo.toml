@@ -132,7 +132,9 @@ preview-api = []
 overwrite = [ "dep:bindgen" ]
 
 [build-dependencies]
-cmake = { version = "0.1", optional = true }
+# 0.1.45 is where Config::get_profile became public; scripts/build.rs reads it
+# to know which CMAKE_<LANG>_FLAGS_<CONFIG> this build is going to use.
+cmake = { version = "0.1.45", optional = true }
 bindgen = { version = "0.73", optional = true }
 
 [dependencies]

@@ -228,6 +228,52 @@ fn cmake_build() {
         _ => &mut config,
     };
 
+    // Put back the per-configuration flags cmake-rs replaces on the way to MSVC.
+    //
+    // /MD vs /MT can only reach MSVC through `CMAKE_<LANG>_FLAGS_<CONFIG>` when
+    // a Visual Studio generator is in use, so cmake-rs sets that variable --
+    // and in doing so replaces what CMake itself puts there, which for an
+    // optimized configuration is the optimization level and `/DNDEBUG`.
+    // `NDEBUG` is the only thing that tells a release build from a debug one:
+    // `quic_platform_winuser.h` reads a missing one as `DEBUG`, so every
+    // CXPLAT_DBG_ASSERT stays in the DLL along with the validation walks --
+    // QuicLossValidate above all, which is O(packets in flight) per send and
+    // per ACK, and so slower the more a connection has to do. See #276.
+    //
+    // Defined here rather than appended through `cflag`, which is what keeps
+    // these to the one configuration they belong to: cmake-rs leaves a
+    // variable alone once it is defined, while anything added through `cflag`
+    // lands in `CMAKE_<LANG>_FLAGS` as well and so applies to every
+    // configuration of the generated tree -- putting `/O2` next to the `/RTC1`
+    // of a Debug configuration built out of it, which cl rejects (D8016).
+    // Nothing is lost by taking the variable over: the `-nologo -MD -Brepro
+    // -W0` cmake-rs would have put there still arrive through
+    // `CMAKE_<LANG>_FLAGS`, and the CRT choice does not travel in these flags
+    // at all, because CMakeLists.txt sets CMP0091 NEW and assigns
+    // `CMAKE_MSVC_RUNTIME_LIBRARY` itself.
+    //
+    // Keyed to the configuration cmake-rs derives from cargo's profile rather
+    // than to the word "release": a release profile that does not optimize is
+    // a Debug configuration, and a Debug configuration is meant to have no
+    // NDEBUG.
+    if target.contains("msvc") {
+        // CMake's own MSVC defaults, from Modules/Platform/Windows-MSVC.cmake.
+        // CMakeLists.txt appends its own /GL /Zi to the Release pair on top.
+        let cmake_profile = config.get_profile().to_string();
+        let restored = match cmake_profile.as_str() {
+            "Release" => Some("/O2 /Ob2 /DNDEBUG"),
+            "RelWithDebInfo" => Some("/Zi /O2 /Ob1 /DNDEBUG"),
+            "MinSizeRel" => Some("/O1 /Ob1 /DNDEBUG"),
+            _ => None,
+        };
+        if let Some(restored) = restored {
+            let suffix = cmake_profile.to_uppercase();
+            config
+                .define(format!("CMAKE_C_FLAGS_{suffix}"), restored)
+                .define(format!("CMAKE_CXX_FLAGS_{suffix}"), restored);
+        }
+    }
+
     let dst = config.build();
     // The native MsQuic library is installed via CMake's GNUInstallDirs, which
     // resolves CMAKE_INSTALL_LIBDIR to "lib" on Debian/Ubuntu-style systems and to
