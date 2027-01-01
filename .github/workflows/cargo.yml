@@ -173,3 +173,80 @@ jobs:
       run: cargo build --all ${{ matrix.features }}
     - name: Cargo test
       run: cargo test --all ${{ matrix.features }}
+
+  # Nothing else here builds the crate in release, and a release build on
+  # Windows is the one build whose compiler flags cargo does not get right on
+  # its own. /MD vs /MT can only reach MSVC through CMAKE_<LANG>_FLAGS_<CONFIG>
+  # when a Visual Studio generator is in use, so cmake-rs sets that variable --
+  # and in doing so replaces what CMake itself puts there: the optimization
+  # level and /DNDEBUG. Without NDEBUG, quic_platform_winuser.h defines DEBUG,
+  # so the shipped DLL keeps every CXPLAT_DBG_ASSERT along with the validation
+  # walks (QuicLossValidate above all, which is O(packets in flight) per send
+  # and per ACK) and runs at about a third of the throughput. See #276.
+  cargo-release-windows:
+    runs-on: windows-latest
+    name: Cargo-Release-Windows
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Prepare Machine
+      run: scripts/prepare-machine.ps1 -Tls schannel -ForBuild
+      shell: pwsh
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      with:
+        toolchain: 1.91.1
+    # -vv is what shows the build script's own output, and the build script is
+    # where cmake-rs echoes the configure command it is about to run.
+    - name: Cargo build (release)
+      shell: bash
+      run: |
+        set -o pipefail
+        cargo build --release -vv 2>&1 | tee cargo-release.log
+    - name: Check the native library was configured as a release build
+      shell: bash
+      run: |
+        # GitHub runs this with -e, so a grep that matches nothing would end
+        # the step with no explanation at all; the `|| true`s below are what
+        # keep the diagnostics reachable.
+        set -uo pipefail
+        log=cargo-release.log
+        # Read the configuration back rather than assume it: cmake-rs derives
+        # it from cargo's profile, and scripts/build.rs keys the flags it
+        # restores to the same name, so this stays a check on the flags even
+        # if the crate grows a [profile.release] section.
+        build_type=$(grep -o -- '-DCMAKE_BUILD_TYPE=[^"]*' "$log" | tail -n 1 || true)
+        build_type=${build_type#-DCMAKE_BUILD_TYPE=}
+        case "$build_type" in
+          Release)        expected="/O2 /Ob2 /DNDEBUG" ;;
+          RelWithDebInfo) expected="/Zi /O2 /Ob1 /DNDEBUG" ;;
+          MinSizeRel)     expected="/O1 /Ob1 /DNDEBUG" ;;
+          "")
+            echo "::error::no -DCMAKE_BUILD_TYPE in $log, so this check is reading a log it no longer understands"
+            exit 1 ;;
+          *)
+            echo "::error::cargo build --release configured the native library as $build_type, which is not an optimized configuration (see #276)"
+            exit 1 ;;
+        esac
+        echo "Configuration: $build_type, so CMake's own flags for it are: $expected"
+        status=0
+        suffix=$(echo "$build_type" | tr '[:lower:]' '[:upper:]')
+        for var in "CMAKE_C_FLAGS_$suffix" "CMAKE_CXX_FLAGS_$suffix"; do
+          flags=$(grep -o -- "-D${var}=[^\"]*" "$log" | tail -n 1 || true)
+          if [ -z "$flags" ]; then
+            echo "::error::the cmake configure command passed no -D${var}, so this check is reading a log it no longer understands"
+            status=1
+            continue
+          fi
+          echo "$flags"
+          for flag in $expected; do
+            case "$flags" in
+              *"$flag"*) ;;
+              *)
+                echo "::error::${var} is missing ${flag}, so a cargo release build of msquic is not optimized -- and a missing /DNDEBUG also compiles it as a debug build (see #276)"
+                status=1
+                ;;
+            esac
+          done
+        done
+        exit $status
