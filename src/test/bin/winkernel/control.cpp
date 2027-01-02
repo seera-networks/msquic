@@ -611,6 +611,7 @@ ExecuteTestRequest(
     RegisterTestFunction(QuicTestMultipathPathValidationFailed);
     RegisterTestFunction(QuicTestMultipathPathValidationRetry);
     RegisterTestFunction(QuicTestMultipathPathIdReclaimed);
+    RegisterTestFunction(QuicTestMultipathNatPortRebind);
     RegisterTestFunction(QuicTestMultipathPathIdFreeAckState);
     RegisterTestFunction(QuicTestMultipathRemovedPathAcks);
     RegisterTestFunction(QuicTestPathKeepAlive);

@@ -9346,6 +9346,19 @@ QuicConnRecvDatagrams(
         }
     }
 
+    //
+    // And the paths a rebinding replaced, which the batch could only mark:
+    // removing a path here moves the array under the QUIC_PATH* its caller is
+    // still holding. See QUIC_PATH's Superseded.
+    //
+    // Before the deferred activation below rather than after, so that it
+    // cannot be handed a path whose address nobody is behind. Under multipath
+    // it never is -- PendingActivePathId names slot 0 there and
+    // QuicPathUpdateActive returns early -- but the order is the one that does
+    // not depend on that.
+    //
+    QuicPathRemoveSuperseded(Connection);
+
     // The active path might have changed, update it.
     // This invalidates pointers to paths.
     //

@@ -10966,6 +10966,42 @@
       ],
       "macroName": "QuicTraceEvent"
     },
+    "PathSuperseded": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Path[%u] superseded by Path[%u] on the same path ID",
+      "UniqueId": "PathSuperseded",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg4"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
+    "PathSupersededRemoved": {
+      "ModuleProperites": {},
+      "TraceString": "[conn][%p] Removing superseded Path[%u]",
+      "UniqueId": "PathSupersededRemoved",
+      "splitArgs": [
+        {
+          "DefinationEncoding": "p",
+          "MacroVariableName": "arg1"
+        },
+        {
+          "DefinationEncoding": "u",
+          "MacroVariableName": "arg3"
+        }
+      ],
+      "macroName": "QuicTraceLogConnInfo"
+    },
     "PathValidated": {
       "ModuleProperites": {},
       "TraceString": "[conn][%p] Path[%hhu] Validated (%s)",
@@ -19806,6 +19842,16 @@
         "UniquenessHash": "3a11aa94-00e7-21ac-dc7f-b09b82f1d756",
         "TraceID": "PathStatsV3",
         "EncodingString": "[conn][%p][pathid][%u] STATS: SRtt=%llu CongestionCount=%u PersistentCongestionCount=%u SendTotalBytes=%llu RecvTotalBytes=%llu CongestionWindow=%u Cc=%s EcnCongestionCount=%u"
+      },
+      {
+        "UniquenessHash": "a4ca5796-3b6a-da4d-6936-4b3282b0c521",
+        "TraceID": "PathSuperseded",
+        "EncodingString": "[conn][%p] Path[%u] superseded by Path[%u] on the same path ID"
+      },
+      {
+        "UniquenessHash": "6c58caa9-a0d6-3df9-ed57-403108a9b068",
+        "TraceID": "PathSupersededRemoved",
+        "EncodingString": "[conn][%p] Removing superseded Path[%u]"
       },
       {
         "UniquenessHash": "4ce67714-4e7b-0004-8559-eee9a101fe4b",

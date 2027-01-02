@@ -71,6 +71,29 @@ TRACEPOINT_EVENT(CLOG_PATH_C, PathActiveFallback,
 
 
 /*----------------------------------------------------------
+// Decoder Ring for PathSupersededRemoved
+// [conn][%p] Removing superseded Path[%u]
+// QuicTraceLogConnInfo(
+            PathSupersededRemoved,
+            Connection,
+            "Removing superseded Path[%u]",
+            Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_PATH_C, PathSupersededRemoved,
+    TP_ARGS(
+        const void *, arg1,
+        unsigned int, arg3), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
+        ctf_integer(unsigned int, arg3, arg3)
+    )
+)
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for PathChosen
 // [conn][%p] Path[%u][PathID][%u] Chosen
 // QuicTraceLogConnInfo(
@@ -84,6 +107,33 @@ TRACEPOINT_EVENT(CLOG_PATH_C, PathActiveFallback,
 // arg4 = arg4 = Path->PathID != NULL ? Path->PathID->ID : UINT32_MAX = arg4
 ----------------------------------------------------------*/
 TRACEPOINT_EVENT(CLOG_PATH_C, PathChosen,
+    TP_ARGS(
+        const void *, arg1,
+        unsigned int, arg3,
+        unsigned int, arg4), 
+    TP_FIELDS(
+        ctf_integer_hex(uint64_t, arg1, (uint64_t)arg1)
+        ctf_integer(unsigned int, arg3, arg3)
+        ctf_integer(unsigned int, arg4, arg4)
+    )
+)
+
+
+
+/*----------------------------------------------------------
+// Decoder Ring for PathSuperseded
+// [conn][%p] Path[%u] superseded by Path[%u] on the same path ID
+// QuicTraceLogConnInfo(
+                    PathSuperseded,
+                    Connection,
+                    "Path[%u] superseded by Path[%u] on the same path ID",
+                    Replaced->ID,
+                    Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Replaced->ID = arg3
+// arg4 = arg4 = Path->ID = arg4
+----------------------------------------------------------*/
+TRACEPOINT_EVENT(CLOG_PATH_C, PathSuperseded,
     TP_ARGS(
         const void *, arg1,
         unsigned int, arg3,

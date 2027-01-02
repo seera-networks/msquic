@@ -1064,6 +1064,15 @@ TEST_P(WithFamilyArgs, MultipathPathIdReclaimed) {
     }
 }
 
+TEST_P(WithFamilyArgs, MultipathNatPortRebind) {
+    TestLoggerT<ParamType> Logger("QuicTestMultipathNatPortRebind", GetParam());
+    if (TestingKernelMode) {
+        ASSERT_TRUE(InvokeKernelTest(FUNC(QuicTestMultipathNatPortRebind), GetParam()));
+    } else {
+        QuicTestMultipathNatPortRebind(GetParam());
+    }
+}
+
 TEST_P(WithFamilyArgs, MultipathPathIdFreeAckState) {
     TestLoggerT<ParamType> Logger("QuicTestMultipathPathIdFreeAckState", GetParam());
     if (TestingKernelMode) {

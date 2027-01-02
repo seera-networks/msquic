@@ -94,6 +94,26 @@ tracepoint(CLOG_PATH_C, PathActiveFallback , arg1, arg3, arg4);\
 
 
 /*----------------------------------------------------------
+// Decoder Ring for PathSupersededRemoved
+// [conn][%p] Removing superseded Path[%u]
+// QuicTraceLogConnInfo(
+            PathSupersededRemoved,
+            Connection,
+            "Removing superseded Path[%u]",
+            Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Path->ID = arg3
+----------------------------------------------------------*/
+#ifndef _clog_4_ARGS_TRACE_PathSupersededRemoved
+#define _clog_4_ARGS_TRACE_PathSupersededRemoved(uniqueId, arg1, encoded_arg_string, arg3)\
+tracepoint(CLOG_PATH_C, PathSupersededRemoved , arg1, arg3);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
 // Decoder Ring for PathChosen
 // [conn][%p] Path[%u][PathID][%u] Chosen
 // QuicTraceLogConnInfo(
@@ -109,6 +129,28 @@ tracepoint(CLOG_PATH_C, PathActiveFallback , arg1, arg3, arg4);\
 #ifndef _clog_5_ARGS_TRACE_PathChosen
 #define _clog_5_ARGS_TRACE_PathChosen(uniqueId, arg1, encoded_arg_string, arg3, arg4)\
 tracepoint(CLOG_PATH_C, PathChosen , arg1, arg3, arg4);\
+
+#endif
+
+
+
+
+/*----------------------------------------------------------
+// Decoder Ring for PathSuperseded
+// [conn][%p] Path[%u] superseded by Path[%u] on the same path ID
+// QuicTraceLogConnInfo(
+                    PathSuperseded,
+                    Connection,
+                    "Path[%u] superseded by Path[%u] on the same path ID",
+                    Replaced->ID,
+                    Path->ID);
+// arg1 = arg1 = Connection = arg1
+// arg3 = arg3 = Replaced->ID = arg3
+// arg4 = arg4 = Path->ID = arg4
+----------------------------------------------------------*/
+#ifndef _clog_5_ARGS_TRACE_PathSuperseded
+#define _clog_5_ARGS_TRACE_PathSuperseded(uniqueId, arg1, encoded_arg_string, arg3, arg4)\
+tracepoint(CLOG_PATH_C, PathSuperseded , arg1, arg3, arg4);\
 
 #endif
 

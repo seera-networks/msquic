@@ -74,6 +74,20 @@ typedef struct QUIC_PATH {
     BOOLEAN IsActive : 1;
 
     //
+    // This path is the address a rebinding replaced, and the path ID has moved
+    // on to the new one. Under multipath a path ID holds two paths while a NAT
+    // port change is being validated -- QuicConnGetPathForPacket makes the
+    // second one -- and when the new one validates the old address has nobody
+    // behind it any more. Marked rather than removed on the spot because the
+    // marking happens inside QuicConnRecvFrames, where removing a path moves
+    // the array under the caller's QUIC_PATH*; QuicPathRemoveSuperseded takes
+    // the slot back at the end of the receive batch, where the invalid-path
+    // sweep already removes paths. QuicPathCanSend refuses the path meanwhile,
+    // so nothing sends to the dead address in between. #279.
+    //
+    BOOLEAN Superseded : 1;
+
+    //
     // Indicates whether this connection initiated a CID change, and therefore
     // shouldn't respond to the peer's next CID change with one of its own.
     //
@@ -405,6 +419,17 @@ void
 QuicPathSetActive(
     _In_ QUIC_CONNECTION* Connection,
     _In_ uint32_t PathId
+    );
+
+//
+// Takes back the slots of the paths a rebinding replaced. See QUIC_PATH's
+// Superseded. Called once the receive batch is over, because it removes paths.
+// Invalidates pointers to paths.
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
+QuicPathRemoveSuperseded(
+    _In_ QUIC_CONNECTION* Connection
     );
 
 //

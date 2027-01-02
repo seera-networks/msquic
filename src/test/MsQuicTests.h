@@ -894,6 +894,11 @@ QuicTestMultipathPathIdReclaimed(
     );
 
 void
+QuicTestMultipathNatPortRebind(
+    _In_ const FamilyArgs& Params
+    );
+
+void
 QuicTestMultipathPathIdFreeAckState(
     _In_ const FamilyArgs& Params
     );
