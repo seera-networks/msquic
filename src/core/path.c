@@ -736,6 +736,30 @@ QuicPathRemoveSuperseded(
             Path->ID);
 
         //
+        // Withdraw the hardware encryption offload first, while the path still
+        // has the binding and the CIDs it was programmed with. QEO is added
+        // once, on the active path at handshake completion (crypto.c), and
+        // taken away once, from QuicPathGetActive at shutdown -- so a path
+        // that carries the offload and leaves slot 0 takes the bookkeeping
+        // with it and the entry stays on the socket, which on a server is the
+        // listener's binding and outlives the connection. Before this, the
+        // superseded path stayed in slot 0 and shutdown found it there; now it
+        // goes, so this is where the offload has to come down.
+        //
+        // Guarded on more than the flag because QuicPathUpdateQeo reads the
+        // path's dest CID and the path ID's source CID list: a path the
+        // offload was programmed for has both, and leaving the entry behind
+        // is still better than dereferencing nothing if that ever changes.
+        //
+        if (Path->EncryptionOffloading &&
+            Path->Binding != NULL &&
+            Path->DestCid != NULL &&
+            Path->PathID != NULL &&
+            Path->PathID->SourceCids.Next != NULL) {
+            QuicPathUpdateQeo(Connection, Path, CXPLAT_QEO_OPERATION_REMOVE);
+        }
+
+        //
         // Paths hold their own binding reference on this fork and
         // QuicPathRemove does not release it, so this follows the same
         // convention as every other caller. The source CIDs registered on an

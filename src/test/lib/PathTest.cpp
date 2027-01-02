@@ -6562,7 +6562,11 @@ QuicTestMultipathNatPortRebind(
     // using the address it has validated while it probes the new one, which is
     // what RFC 9000 section 9.3 asks for. What follows is.
     //
-    AddrHelper.SendsToOldAddress = 0;
+    // A reading rather than a reset -- storing zero from here would race the
+    // datapath's increment and could swallow a send to the dead port, which is
+    // the one thing this test exists to see.
+    //
+    const long SendsToOldAddressBefore = AddrHelper.SendsToOldAddress;
 
     //
     // Ten round trips the server has to start, which is the stream-count poke
@@ -6584,7 +6588,7 @@ QuicTestMultipathNatPortRebind(
         TEST_TRUE(ClientContext.StreamCountEvent.WaitTimeout(TestWaitTimeout));
     }
 
-    TEST_EQUAL(0, AddrHelper.SendsToOldAddress);
+    TEST_EQUAL(SendsToOldAddressBefore, AddrHelper.SendsToOldAddress);
     TEST_EQUAL(1u, AltServerAddressPathCount(*Context.Connection));
     TEST_FALSE(ClientContext.ShutdownEvent.WaitTimeout(100));
 
