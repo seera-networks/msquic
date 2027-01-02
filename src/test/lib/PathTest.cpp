@@ -6440,4 +6440,156 @@ QuicTestPathReconcilerKeepsPolicyExcludedInitialPath(
 #endif
 }
 
+//
+// #279: a NAT port change that validates, which is the other half of #262.
+// Under multipath a path ID holds two paths while a rebinding is probed, and
+// when the new one validated nothing took the old one down: both stayed
+// active, QuicConnChoosePath picked between them at random for every flush,
+// and about half of everything the server sent went to a port the NAT had
+// already dropped -- for the rest of the connection, because loss detection
+// works per path ID and the path ID was healthy, the half that went to the new
+// address being acknowledged.
+//
+// One path ID is enough to show it: the rebinding attaches to the path ID the
+// connection started on. The hook is the NAT -- it presents the client at a
+// new port from the moment the port is incremented, carries what the server
+// sends to that port back to the client's real one, and drops and counts
+// anything the server still aims at the old port, which is exactly the
+// datagrams the issue measured.
+//
+void
+QuicTestMultipathNatPortRebind(
+    _In_ const FamilyArgs& Params
+    )
+{
+    const int Family = Params.Family;
+
+    PathTestContext Context;
+    PathTestClientContext ClientContext;
+    MsQuicRegistration Registration(true);
+    TEST_TRUE(Registration.IsValid());
+
+    MsQuicSettings Settings;
+    Settings.SetMultipathEnabled(TRUE);
+
+    MsQuicConfiguration ServerConfiguration(Registration, "MsQuicTest", Settings, ServerSelfSignedCredConfig);
+    TEST_TRUE(ServerConfiguration.IsValid());
+
+    MsQuicCredentialConfig ClientCredConfig;
+    MsQuicConfiguration ClientConfiguration(
+        Registration, "MsQuicTest", MultipathOwnPathsClientSettings(), ClientCredConfig);
+    TEST_TRUE(ClientConfiguration.IsValid());
+
+    MsQuicAutoAcceptListener Listener(
+        Registration, ServerConfiguration, PathTestContext::ConnCallback, &Context);
+    TEST_QUIC_SUCCEEDED(Listener.GetInitStatus());
+    QUIC_ADDRESS_FAMILY QuicAddrFamily =
+        (Family == 4) ? QUIC_ADDRESS_FAMILY_INET : QUIC_ADDRESS_FAMILY_INET6;
+    QuicAddr ServerLocalAddr(QuicAddrFamily);
+    TEST_QUIC_SUCCEEDED(Listener.Start("MsQuicTest", &ServerLocalAddr.SockAddr));
+    TEST_QUIC_SUCCEEDED(Listener.GetLocalAddr(ServerLocalAddr));
+
+    MsQuicConnection Connection(
+        Registration,
+        MsQuicCleanUpMode::CleanUpManual,
+        PathTestClientContext::ConnCallback,
+        &ClientContext);
+    TEST_QUIC_SUCCEEDED(Connection.GetInitStatus());
+
+    //
+    // Multipath needs a connection ID at both ends to tell paths apart, and a
+    // client that does not share its binding uses a zero-length one -- so
+    // without this the connection negotiates no multipath at all and the
+    // rebinding below is an ordinary migration. QuicConnMultipathUsable is
+    // where that is decided.
+    //
+    Connection.SetShareUdpBinding();
+
+    TEST_QUIC_SUCCEEDED(
+        Connection.Start(
+            ClientConfiguration,
+            ServerLocalAddr.GetFamily(),
+            QUIC_TEST_LOOPBACK_FOR_AF(ServerLocalAddr.GetFamily()),
+            ServerLocalAddr.GetPort()));
+    TEST_TRUE(Connection.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_TRUE(Context.HandshakeCompleteEvent.WaitTimeout(TestWaitTimeout));
+    TEST_NOT_EQUAL(nullptr, Context.Connection);
+
+    //
+    // A packet from a new port only makes a path once the handshake is
+    // confirmed -- QuicConnGetPathForPacket ignores anything off the known
+    // paths until then, so a port change before that point is dropped rather
+    // than probed. The same wait the other multipath tests here use.
+    //
+    CxPlatSleep(100);
+    TEST_EQUAL(1u, AltServerAddressPathCount(*Context.Connection));
+
+    QuicAddr ClientLocalAddr;
+    TEST_QUIC_SUCCEEDED(Connection.GetLocalAddr(ClientLocalAddr));
+    ReplaceAddressHelper AddrHelper(ClientLocalAddr.SockAddr);
+
+    //
+    // Skip the server's own port, which the hook could not tell apart from the
+    // client's new one.
+    //
+    do {
+        AddrHelper.IncrementPort();
+    } while (QuicAddrGetPort(&AddrHelper.New) == ServerLocalAddr.GetPort());
+
+    //
+    // Something has to leave the client for the server to see the new port.
+    //
+    Connection.SetSettings(MsQuicSettings{}.SetKeepAlive(25));
+
+    //
+    // The server indicates PATH_ADDED when a path validates, and the initial
+    // path never does -- the handshake validated that one -- so the first one
+    // of these is the rebinding coming up.
+    //
+    TEST_TRUE(Context.PathAddedEvent.WaitTimeout(TestWaitTimeout));
+
+    //
+    // The address the rebinding replaced is gone, slot and all. Before this it
+    // stayed in the path array for the rest of the connection: the eviction in
+    // QuicConnGetPathForPacket only looks at paths that are already inactive
+    // and only once every slot is taken, so each port change also cost one of
+    // the four.
+    //
+    TEST_TRUE(AltServerAddressWaitForPathCount(*Context.Connection, 1));
+
+    //
+    // Sends to the old port up to here are not the defect: the server keeps
+    // using the address it has validated while it probes the new one, which is
+    // what RFC 9000 section 9.3 asks for. What follows is.
+    //
+    AddrHelper.SendsToOldAddress = 0;
+
+    //
+    // Ten round trips the server has to start, which is the stream-count poke
+    // the other multipath tests here use: a settings change the peer has to
+    // receive, acknowledge and report. With the old path still active each of
+    // these had about an even chance of being addressed to a port with nobody
+    // behind it.
+    //
+    for (uint32_t i = 0; i < 10; ++i) {
+        ClientContext.StreamCountEvent.Reset();
+
+        MsQuicSettings UpdatedSettings;
+        Context.Connection->GetSettings(&UpdatedSettings);
+        UpdatedSettings.IsSetFlags = 0;
+        UpdatedSettings.SetPeerBidiStreamCount(
+            (uint16_t)(UpdatedSettings.PeerBidiStreamCount + 1));
+        Context.Connection->SetSettings(UpdatedSettings);
+
+        TEST_TRUE(ClientContext.StreamCountEvent.WaitTimeout(TestWaitTimeout));
+    }
+
+    TEST_EQUAL(0, AddrHelper.SendsToOldAddress);
+    TEST_EQUAL(1u, AltServerAddressPathCount(*Context.Connection));
+    TEST_FALSE(ClientContext.ShutdownEvent.WaitTimeout(100));
+
+    Connection.Shutdown(QUIC_TEST_NO_ERROR);
+    TEST_TRUE(ClientContext.ShutdownEvent.WaitTimeout(TestWaitTimeout));
+}
+
 #endif // QUIC_API_ENABLE_PREVIEW_FEATURES

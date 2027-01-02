@@ -990,6 +990,17 @@ struct ReplaceAddressHelper : public DatapathHook
 {
     QUIC_ADDR Original;
     QUIC_ADDR New;
+    //
+    // How many sends this hook has had to drop because they were addressed to
+    // Original rather than to the address the peer is presented at now -- what
+    // an endpoint aims at a 4-tuple the simulated NAT no longer has a mapping
+    // for. Interlocked because the datapath sends from more than one thread.
+    //
+    // Built up from the moment the two addresses differ, so a test that starts
+    // the hook with one address and moves it later (IncrementPort, and the
+    // single-argument constructor) can zero this at the point it cares about.
+    //
+    long SendsToOldAddress {0};
     ReplaceAddressHelper(const QUIC_ADDR& OrigAddr) :
         Original(OrigAddr), New(OrigAddr) {
         DatapathHooks::Instance->AddHook(this);
@@ -1040,6 +1051,7 @@ struct ReplaceAddressHelper : public DatapathHook
                 QuicAddrGetPort(&New),
                 QuicAddrGetPort(&Original));
         } else if (QuicAddrCompare(RemoteAddress, &Original)) {
+            InterlockedIncrement(&SendsToOldAddress);
             QuicTraceLogVerbose(
                 TestHookDropOldAddrSend,
                 "[test][hook] Dropping send to old addr");

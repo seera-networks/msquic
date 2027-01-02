@@ -742,6 +742,182 @@ TEST_F(PathTest, SetActiveActivatesWhatThePeerCalledAvailable)
 }
 
 //
+// The arrangement a validated NAT port change leaves behind, which is what
+// #279 is about: two paths hold one path ID, slot 0 at the address the client
+// used to come from and slot 1 at the one it comes from now, and the path ID
+// has been pointed at slot 1 by QuicConnGetPathForPacket. Slot 0's address has
+// nobody behind it from here on.
+//
+// Laid out as a helper because every test below starts from it.
+//
+class RebindPathTest : public PathTest {
+protected:
+    void InitializeRebind()
+    {
+        InitializePaths(2);
+        Connection.State.MultipathNegotiated = TRUE;
+        Connection.State.HandshakeConfirmed = TRUE;
+
+        //
+        // Same local address, same peer IP, a different peer port: the shape
+        // QuicConnGetPathForPacket calls a rebind.
+        //
+        for (uint8_t i = 0; i < 2; ++i) {
+            ASSERT_TRUE(
+                QuicAddrFromString(
+                    "192.0.2.1", 1000, &Connection.Paths.Paths[i].Route.LocalAddress));
+            ASSERT_TRUE(
+                QuicAddrFromString(
+                    "198.51.100.1",
+                    (uint16_t)(2000 + i),
+                    &Connection.Paths.Paths[i].Route.RemoteAddress));
+        }
+
+        PathID.Path = &Connection.Paths.Paths[1];
+    }
+};
+
+//
+// #279: the address the rebinding replaces stops being active, so
+// QuicConnChoosePath stops dealing half of every flush to a port the NAT has
+// already dropped. Before this, the multipath branch of QuicPathSetActive only
+// set IsActive on the new path and nothing took the old one down -- loss
+// detection saw a healthy path ID, because the half that went to the new
+// address was acknowledged, and the eviction in QuicConnGetPathForPacket only
+// looks at paths that are already inactive.
+//
+TEST_F(RebindPathTest, SetActiveSupersedesTheAddressItReplaces)
+{
+    InitializeRebind();
+
+    QuicPathSetActive(&Connection, Connection.Paths.Paths[1].ID);
+
+    ASSERT_TRUE(Connection.Paths.Paths[1].IsActive);
+    ASSERT_FALSE(Connection.Paths.Paths[1].Superseded);
+    ASSERT_FALSE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_TRUE(Connection.Paths.Paths[0].Superseded);
+
+    //
+    // The point of it. Repeated because the choice among active paths is
+    // random: with the old path still active this came out at about half each.
+    //
+    for (uint32_t i = 0; i < 20; ++i) {
+        ASSERT_EQ(&Connection.Paths.Paths[1], QuicConnChoosePath(&Connection));
+    }
+}
+
+//
+// A path ID the peer asked to keep in reserve is not a reason to keep sending
+// to an address with nobody behind it: the status flags answer whether to send
+// on the path ID, this answers where the path ID is.
+//
+TEST_F(RebindPathTest, SetActiveSupersedesEvenWhenTheNewPathIsHeldBack)
+{
+    InitializeRebind();
+
+    PathID.Flags.PeerStatusKnown = TRUE;
+    PathID.Flags.PeerStatusActive = FALSE;
+
+    QuicPathSetActive(&Connection, Connection.Paths.Paths[1].ID);
+
+    ASSERT_FALSE(Connection.Paths.Paths[1].IsActive);
+    ASSERT_FALSE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_TRUE(Connection.Paths.Paths[0].Superseded);
+
+    //
+    // And it is not somewhere to go either, which is QuicPathCanSend refusing
+    // it -- so the fallback in QuicConnChoosePath cannot reach for it and a
+    // failure on the backup cannot be answered by "there is another path".
+    //
+    ASSERT_FALSE(
+        QuicConnHasOtherUsablePathOnPathID(
+            &Connection, &Connection.Paths.Paths[1]));
+}
+
+//
+// Superseding is between paths that share a path ID. A path with one of its
+// own is a path in its own right, whatever address it is at.
+//
+TEST_F(RebindPathTest, SetActiveLeavesAPathOnAnotherPathIdAlone)
+{
+    InitializeRebind();
+
+    QUIC_PATHID OtherPathID{};
+    OtherPathID.Connection = &Connection;
+    OtherPathID.RefCount = 1000;
+#if DEBUG
+    for (uint32_t i = 0; i < QUIC_PATHID_REF_COUNT; ++i) {
+        OtherPathID.RefTypeCount[i] = 1000;
+    }
+#endif
+    CxPlatListInitializeHead(&OtherPathID.DestCids);
+    Connection.Paths.Paths[0].PathID = &OtherPathID;
+    OtherPathID.Path = &Connection.Paths.Paths[0];
+
+    QuicPathSetActive(&Connection, Connection.Paths.Paths[1].ID);
+
+    ASSERT_TRUE(Connection.Paths.Paths[1].IsActive);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_FALSE(Connection.Paths.Paths[0].Superseded);
+}
+
+//
+// And it is the path the path ID names that supersedes the rest. Promoting any
+// other path on the path ID -- QuicPathRemove's fallback picks one without
+// moving the path ID -- says nothing about which address the path ID lives at,
+// so it takes nothing away.
+//
+TEST_F(RebindPathTest, SetActiveSupersedesNothingWhenThePathIdHasNotMoved)
+{
+    InitializeRebind();
+    PathID.Path = &Connection.Paths.Paths[0];
+
+    QuicPathSetActive(&Connection, Connection.Paths.Paths[1].ID);
+
+    ASSERT_TRUE(Connection.Paths.Paths[1].IsActive);
+    ASSERT_FALSE(Connection.Paths.Paths[0].Superseded);
+    ASSERT_FALSE(Connection.Paths.Paths[1].Superseded);
+}
+
+//
+// The slot comes back at the end of the receive batch. Without this the path
+// array fills up with addresses nobody is behind -- QUIC_MAX_PATH_COUNT is 4,
+// so a handful of port changes is enough -- and a path ID that has moved is
+// left with two paths for the rest of the connection, the first of which is
+// what QuicConnGetPathForPathID hands to loss detection.
+//
+TEST_F(RebindPathTest, RemoveSupersededTakesTheSlotBack)
+{
+    InitializeRebind();
+
+    QuicPathSetActive(&Connection, Connection.Paths.Paths[1].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].Superseded);
+
+    const uint32_t RebindPathId = Connection.Paths.Paths[1].ID;
+    QuicPathRemoveSuperseded(&Connection);
+
+    ASSERT_EQ(1, Connection.Paths.Count);
+    ASSERT_EQ(RebindPathId, Connection.Paths.Paths[0].ID);
+    ASSERT_TRUE(Connection.Paths.Paths[0].IsActive);
+    ASSERT_EQ(&Connection.Paths.Paths[0], PathID.Path);
+    ASSERT_EQ(&Connection.Paths.Paths[0], QuicConnGetPathForPathID(&Connection, &PathID));
+    ASSERT_EQ(Connection.Paths.Paths[0].ID, Connection.Paths.PendingActivePathId);
+}
+
+//
+// Nothing to do when no path was superseded, which is every other receive
+// batch.
+//
+TEST_F(RebindPathTest, RemoveSupersededLeavesAnOrdinaryPathSetAlone)
+{
+    InitializeRebind();
+
+    QuicPathRemoveSuperseded(&Connection);
+
+    ASSERT_EQ(2, Connection.Paths.Count);
+}
+
+//
 // #80: a path whose path ID has been freed keeps its slot with the path ID and
 // the binding taken away, and QuicConnChoosePath's fallback can hand exactly
 // that path to a flush. Asking whether its route is ready used to read

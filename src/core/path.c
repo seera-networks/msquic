@@ -703,6 +703,68 @@ QuicPathUpdateDestCids(
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 void
+QuicPathRemoveSuperseded(
+    _In_ QUIC_CONNECTION* Connection
+    )
+{
+    QUIC_PATH_SET* PathSet = &Connection->Paths;
+
+    //
+    // Backward, so each removal only shifts slots this loop has already
+    // judged. Slot 0 is included, unlike the invalid-path sweep that runs
+    // before this one: the path a rebinding replaces is as often as not the
+    // path the connection started on, and leaving it behind is the whole of
+    // what #279 was. Removing it under multipath just shifts the rebinding
+    // into slot 0, which is where the non-multipath swap would have put it.
+    //
+    for (int32_t i = (int32_t)PathSet->Count - 1; i >= 0; --i) {
+        QUIC_PATH* Path = &PathSet->Paths[i];
+        if (!Path->Superseded) {
+            continue;
+        }
+
+        //
+        // Only QuicPathSetActive's multipath branch marks a path, and nothing
+        // clears MultipathNegotiated once it is set.
+        //
+        CXPLAT_DBG_ASSERT(Connection->State.MultipathNegotiated);
+
+        QuicTraceLogConnInfo(
+            PathSupersededRemoved,
+            Connection,
+            "Removing superseded Path[%u]",
+            Path->ID);
+
+        //
+        // Paths hold their own binding reference on this fork and
+        // QuicPathRemove does not release it, so this follows the same
+        // convention as every other caller. The source CIDs registered on an
+        // unconnected binding belong to the connection rather than to this
+        // path, so they are only withdrawn once no other path still holds it.
+        //
+        // Only when the path will actually go: QuicPathRemove keeps a last
+        // path's slot and answers FALSE, and that path's binding is released
+        // during connection teardown instead. The path that superseded this
+        // one normally makes that unreachable -- it is on the same path ID and
+        // in the same set -- but it can have been taken away first, by its own
+        // path ID being abandoned in the same receive batch.
+        //
+        if (PathSet->Count > 1 && Path->Binding != NULL) {
+            if (!Path->UseBound && !QuicConnIsBindingShared(Connection, Path)) {
+                QuicBindingRemoveAllSourceConnectionIDs(Path->Binding, Connection);
+            }
+            QuicLibraryReleaseBinding(Path->Binding);
+            Path->Binding = NULL;
+        }
+
+        if (!QuicPathRemove(Connection, Path)) {
+            break;
+        }
+    }
+}
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+void
 QuicPathSetAllowance(
     _In_ QUIC_CONNECTION* Connection,
     _In_ QUIC_PATH* Path,
@@ -1181,6 +1243,7 @@ QuicPathCanSend(
     return
         !Path->LocalClose &&
         !Path->RemoteClose &&
+        !Path->Superseded &&
         Path->PathID != NULL &&
         Path->PathID->SourceCids.Next != NULL &&
         Path->DestCid != NULL;
@@ -1446,6 +1509,49 @@ QuicPathSetActive(
                Path->PathID->Flags.PeerStatusActive) &&
               (!Path->PathID->Flags.LocalStatusKnown ||
                Path->PathID->Flags.LocalStatusActive))) ? TRUE : FALSE;
+
+        //
+        // A path ID addresses one peer address at a time, and this is where it
+        // settles which. Two paths hold the path ID while a NAT port change is
+        // being validated -- QuicConnGetPathForPacket makes the second one and
+        // points the path ID at it -- so the other one is the address this
+        // path replaces, and nothing is behind it any more.
+        //
+        // Off multipath the swap below is what says this: the path being
+        // promoted takes slot 0 and the one it displaces comes out inactive.
+        // Under multipath there is no swap, and leaving the old path active
+        // left QuicConnChoosePath picking between the two at random for every
+        // flush -- so about half of everything the server sent went to a port
+        // the NAT had already dropped, for the rest of the connection. #279.
+        //
+        // Done whether or not this path came out active: the question the
+        // status flags answer is whether to send on the path ID at all, and
+        // the question here is where the path ID is. A path ID the peer asked
+        // to keep in reserve is still not a reason to send to an address that
+        // has nobody behind it.
+        //
+        // Scoped to the path the path ID names, which after
+        // QuicConnGetPathForPacket is the rebinding itself. Activating any
+        // other path on the path ID -- a promotion out of QuicPathRemove's
+        // fallback, say, which picks a path the path ID has not moved to --
+        // says nothing about which address the path ID lives at.
+        //
+        if (Path->PathID != NULL && Path->PathID->Path == Path) {
+            for (uint8_t i = 0; i < Connection->Paths.Count; ++i) {
+                QUIC_PATH* Replaced = &Connection->Paths.Paths[i];
+                if (Replaced == Path || Replaced->PathID != Path->PathID) {
+                    continue;
+                }
+                QuicTraceLogConnInfo(
+                    PathSuperseded,
+                    Connection,
+                    "Path[%u] superseded by Path[%u] on the same path ID",
+                    Replaced->ID,
+                    Path->ID);
+                Replaced->IsActive = FALSE;
+                Replaced->Superseded = TRUE;
+            }
+        }
     } else if (Path == ActivePath) {
         CXPLAT_DBG_ASSERT(!Path->IsActive);
         Path->IsActive = TRUE;
